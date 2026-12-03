@@ -19,7 +19,7 @@ function parentToolEnv(agentDir?: string): NodeJS.ProcessEnv {
 describe("subagent extension child mode", () => {
 	it("collapses tool detail before direct subagent tool execution", () => {
 		const script = String.raw`
-			import registerSubagentExtension from "./index.ts";
+			import registerSubagentExtension from "./pi-subagents.ts";
 			const events = { on() { return () => {}; }, emit() {} };
 			let registeredTool;
 			const fakePi = new Proxy({
@@ -72,7 +72,7 @@ describe("subagent extension child mode", () => {
 
 	it("renders the workflow source without reading the script", () => {
 		const script = String.raw`
-			import registerSubagentExtension from "./index.ts";
+			import registerSubagentExtension from "./pi-subagents.ts";
 			const events = { on() { return () => {}; }, emit() {} };
 			let registeredTool;
 			const fakePi = new Proxy({
@@ -100,7 +100,7 @@ describe("subagent extension child mode", () => {
 	it("rejects model-sent workflowScript and workflowScriptPath on parent and fanout tools before execution", () => {
 		const script = String.raw`
 			import assert from "node:assert/strict";
-			import registerSubagentExtension from "./index.ts";
+			import registerSubagentExtension from "./pi-subagents.ts";
 			import registerFanoutChildSubagentExtension from "./src/extension/fanout-child.ts";
 			const tools = {};
 			const makePi = (name) => new Proxy({
@@ -130,7 +130,7 @@ describe("subagent extension child mode", () => {
 
 	it("keeps registered tool errors actionable while successful results stay collapsed", () => {
 		const script = String.raw`
-			import registerSubagentExtension from "./index.ts";
+			import registerSubagentExtension from "./pi-subagents.ts";
 			const events = { on() { return () => {}; }, emit() {} };
 			let registeredTool;
 			const fakePi = new Proxy({
@@ -175,7 +175,7 @@ describe("subagent extension child mode", () => {
 	it("shows the user each teaching note: its first line folded, all of it expanded", () => {
 		const script = String.raw`
 			import assert from "node:assert/strict";
-			import registerSubagentExtension from "./index.ts";
+			import registerSubagentExtension from "./pi-subagents.ts";
 			import { renderSubagentResult } from "./src/tui/render.ts";
 			const events = { on() { return () => {}; }, emit() {} };
 			let registeredTool;
@@ -226,7 +226,7 @@ describe("subagent extension child mode", () => {
 		const agentDir = fs.mkdtempSync(path.join(os.tmpdir(), "pi-subagents-guide-view-"));
 		const script = String.raw`
 			import assert from "node:assert/strict";
-			import registerSubagentExtension from "./index.ts";
+			import registerSubagentExtension from "./pi-subagents.ts";
 			const register = () => {
 				let registered;
 				registerSubagentExtension(new Proxy({
@@ -314,7 +314,7 @@ describe("subagent extension child mode", () => {
 				fs.mkdirSync(configDir, { recursive: true });
 				fs.writeFileSync(path.join(configDir, "config.json"), JSON.stringify(subagentConfig), "utf-8");
 				const script = String.raw`
-					import registerSubagentExtension from "./index.ts";
+					import registerSubagentExtension from "./pi-subagents.ts";
 					let tool;
 					registerSubagentExtension(new Proxy({
 						events: { on() { return () => {}; }, emit() {} },
@@ -348,7 +348,7 @@ describe("subagent extension child mode", () => {
 	it("rejects blank action at the public executor boundary", () => {
 		const script = String.raw`
 			import assert from "node:assert/strict";
-			import registerSubagentExtension from "./index.ts";
+			import registerSubagentExtension from "./pi-subagents.ts";
 			const events = { on() { return () => {}; }, emit() {} };
 			let registeredTool;
 			const fakePi = new Proxy({
@@ -379,7 +379,7 @@ describe("subagent extension child mode", () => {
 
 	it("does not animate foreground results on a timer", () => {
 		const script = String.raw`
-			import registerSubagentExtension from "./index.ts";
+			import registerSubagentExtension from "./pi-subagents.ts";
 			const events = { on() { return () => {}; }, emit() {} };
 			let registeredTool;
 			const fakePi = new Proxy({
@@ -436,7 +436,7 @@ describe("subagent extension child mode", () => {
 			fs.writeFileSync(path.join(configDir, "config.json"), JSON.stringify({ inlineToolDisplay: "summary" }), "utf-8");
 
 			const script = String.raw`
-				import registerSubagentExtension from "./index.ts";
+				import registerSubagentExtension from "./pi-subagents.ts";
 				const events = { on() { return () => {}; }, emit() {} };
 				let registeredTool;
 				const fakePi = new Proxy({
@@ -518,7 +518,7 @@ describe("subagent extension child mode", () => {
 			fs.writeFileSync(path.join(configDir, "config.json"), JSON.stringify({ mainWindowRenderer: { horizontalSpacing: 0 } }), "utf-8");
 
 			const script = String.raw`
-				import registerSubagentExtension from "./index.ts";
+				import registerSubagentExtension from "./pi-subagents.ts";
 				const events = { on() { return () => {}; }, emit() {} };
 				let registeredTool;
 				const fakePi = new Proxy({
@@ -548,7 +548,7 @@ describe("subagent extension child mode", () => {
 			fs.writeFileSync(path.join(configDir, "config.json"), JSON.stringify({ mainWindowRenderer: { horizontalSpacing: 0, compactResultMaxLines: 3 } }), "utf-8");
 
 			const script = String.raw`
-				import registerSubagentExtension from "./index.ts";
+				import registerSubagentExtension from "./pi-subagents.ts";
 				const events = { on() { return () => {}; }, emit() {} };
 				let slashRenderer;
 				const fakePi = new Proxy({
@@ -582,7 +582,7 @@ describe("subagent extension child mode", () => {
 		const agentDir = fs.mkdtempSync(path.join(os.tmpdir(), "pi-subagents-slash-renderer-theme-"));
 		try {
 			const script = String.raw`
-				import registerSubagentExtension from "./index.ts";
+				import registerSubagentExtension from "./pi-subagents.ts";
 				const handlers = new Map();
 				const events = { on() { return () => {}; }, emit() {} };
 				let slashRenderer;
@@ -641,7 +641,7 @@ describe("subagent extension child mode", () => {
 
 	it("registers no slash commands or shortcut when enableSlashCommands is false, and keeps the subagent tool", () => {
 		const script = String.raw`
-			import registerSubagentExtension from "./index.ts";
+			import registerSubagentExtension from "./pi-subagents.ts";
 			const registered = { tools: [], commands: [], shortcuts: [] };
 			const fakePi = new Proxy({
 				events: { on() { return () => {}; }, emit() {} },
@@ -680,7 +680,7 @@ describe("subagent extension child mode", () => {
 			import assert from "node:assert/strict";
 			import * as fs from "node:fs";
 			import * as path from "node:path";
-			import registerSubagentExtension from "./index.ts";
+			import registerSubagentExtension from "./pi-subagents.ts";
 			import { updateActiveRunIndex } from "./src/runs/background/active-run-index.ts";
 			import { ensureSupervisorChannelDir, resolveSupervisorChannelDir } from "./src/intercom/native-supervisor-channel.ts";
 			import { DIRS, INTERCOM_DETACH_REQUEST_EVENT } from "./src/shared/types.ts";
@@ -766,7 +766,7 @@ describe("subagent extension child mode", () => {
 			fs.mkdirSync(configDir, { recursive: true });
 			fs.writeFileSync(path.join(configDir, "config.json"), JSON.stringify({ asyncWidget: false }), "utf-8");
 			const script = String.raw`
-				import registerSubagentExtension from "./index.ts";
+				import registerSubagentExtension from "./pi-subagents.ts";
 				const eventHandlers = new Map();
 				const handlers = new Map();
 				const events = { on(channel, handler) { eventHandlers.set(channel, handler); return () => {}; }, emit() {} };
@@ -807,7 +807,7 @@ describe("subagent extension child mode", () => {
 			fs.mkdirSync(configDir, { recursive: true });
 			fs.writeFileSync(path.join(configDir, "config.json"), JSON.stringify({ asyncWidgetCollapsed: true, asyncWidgetLayout: "rows" }), "utf-8");
 			const script = String.raw`
-				import registerSubagentExtension from "./index.ts";
+				import registerSubagentExtension from "./pi-subagents.ts";
 				const eventHandlers = new Map();
 				const handlers = new Map();
 				const events = { on(channel, handler) { eventHandlers.set(channel, handler); return () => {}; }, emit() {} };
@@ -854,7 +854,7 @@ describe("subagent extension child mode", () => {
 			fs.mkdirSync(configDir, { recursive: true });
 			fs.writeFileSync(path.join(configDir, "config.json"), JSON.stringify({ fleetView: true }), "utf-8");
 			const script = String.raw`
-				import registerSubagentExtension from "./index.ts";
+				import registerSubagentExtension from "./pi-subagents.ts";
 				const eventHandlers = new Map();
 				const handlers = new Map();
 				const events = { on(channel, handler) { eventHandlers.set(channel, handler); return () => {}; }, emit() {} };
@@ -892,7 +892,7 @@ describe("subagent extension child mode", () => {
 		const script = String.raw`
 			import * as fs from "node:fs";
 			import * as path from "node:path";
-			import registerSubagentExtension from "./index.ts";
+			import registerSubagentExtension from "./pi-subagents.ts";
 			import { updateActiveRunIndex } from "./src/runs/background/active-run-index.ts";
 			import { DIRS } from "./src/shared/types.ts";
 			const eventHandlers = new Map();
@@ -944,7 +944,7 @@ describe("subagent extension child mode", () => {
 
 	it("registers pi-web liveness for the current session and releases it on shutdown", () => {
 		const script = String.raw`
-			import registerSubagentExtension from "./index.ts";
+			import registerSubagentExtension from "./pi-subagents.ts";
 			import { currentCompletionOwnerId } from "./src/shared/completion-owner.ts";
 			const handlers = new Map();
 			const listeners = new Map();
@@ -1010,7 +1010,7 @@ describe("subagent extension child mode", () => {
 
 	it("keeps independent extension runtimes active in one process", () => {
 		const script = String.raw`
-			import registerSubagentExtension from "./index.ts";
+			import registerSubagentExtension from "./pi-subagents.ts";
 			import { currentCompletionOwnerId } from "./src/shared/completion-owner.ts";
 			process.env.PI_SUBAGENT_PARENT_SESSION = "stale-legacy-root";
 			const completionOwnerId = currentCompletionOwnerId();
@@ -1121,7 +1121,7 @@ describe("subagent extension child mode", () => {
 
 	it("keeps slash snapshots until the last independent runtime shuts down", () => {
 		const script = String.raw`
-			import registerSubagentExtension from "./index.ts";
+			import registerSubagentExtension from "./pi-subagents.ts";
 			import { buildSlashInitialResult, getSlashRenderableSnapshot } from "./src/slash/slash-live-state.ts";
 			function createRuntime(sessionId) {
 				const handlers = new Map();
@@ -1174,7 +1174,7 @@ describe("subagent extension child mode", () => {
 		fs.mkdirSync(configDir, { recursive: true });
 		fs.writeFileSync(path.join(configDir, "config.json"), JSON.stringify({ completionBatch: { enabled: true, debounceMs: 150 } }), "utf-8");
 		const script = String.raw`
-			import registerSubagentExtension from "./index.ts";
+			import registerSubagentExtension from "./pi-subagents.ts";
 			import { currentCompletionOwnerId } from "./src/shared/completion-owner.ts";
 			process.env.PI_OFFLINE = "1";
 			const completionOwnerId = currentCompletionOwnerId();
@@ -1250,7 +1250,7 @@ describe("subagent extension child mode", () => {
 		fs.mkdirSync(configDir, { recursive: true });
 		fs.writeFileSync(path.join(configDir, "config.json"), JSON.stringify({ completionBatch: { enabled: true, debounceMs: 150 } }), "utf-8");
 		const script = String.raw`
-			import registerSubagentExtension from "./index.ts";
+			import registerSubagentExtension from "./pi-subagents.ts";
 			import { currentCompletionOwnerId } from "./src/shared/completion-owner.ts";
 			process.env.PI_OFFLINE = "1";
 			const completionOwnerId = currentCompletionOwnerId();
@@ -1364,7 +1364,7 @@ describe("subagent extension child mode", () => {
 		fs.mkdirSync(configDir, { recursive: true });
 		fs.writeFileSync(path.join(configDir, "config.json"), JSON.stringify({ asyncWidget: false, fleetView: false }), "utf-8");
 		const script = String.raw`
-			import registerSubagentExtension from "./index.ts";
+			import registerSubagentExtension from "./pi-subagents.ts";
 			const handlers = new Map();
 			const events = { on() { return () => {}; }, emit() {} };
 			const fakePi = new Proxy({
@@ -1416,7 +1416,7 @@ describe("subagent extension child mode", () => {
 		const script = String.raw`
 			import fs from "node:fs";
 			import path from "node:path";
-			import registerSubagentExtension from "./index.ts";
+			import registerSubagentExtension from "./pi-subagents.ts";
 			import { currentCompletionOwnerId } from "./src/shared/completion-owner.ts";
 			import { writeAsyncResultFile } from "./src/runs/background/result-files.ts";
 			import { updateActiveRunIndex } from "./src/runs/background/active-run-index.ts";
@@ -1516,7 +1516,7 @@ describe("subagent extension child mode", () => {
 			import fs from "node:fs";
 			import path from "node:path";
 			import { spawn } from "node:child_process";
-			import registerSubagentExtension from "./index.ts";
+			import registerSubagentExtension from "./pi-subagents.ts";
 			import { DIRS } from "./src/shared/types.ts";
 			import { updateActiveRunIndex } from "./src/runs/background/active-run-index.ts";
 			const fail = (message) => { throw new Error(message); };
@@ -1637,7 +1637,7 @@ describe("subagent extension child mode", () => {
 		const script = String.raw`
 			import assert from "node:assert/strict";
 			import { ExtensionRunner } from "@earendil-works/pi-coding-agent";
-			import registerSubagentExtension from "./index.ts";
+			import registerSubagentExtension from "./pi-subagents.ts";
 			const handlers = new Map();
 			const commands = new Map();
 			const renderers = new Map();
@@ -1706,7 +1706,7 @@ describe("subagent extension child mode", () => {
 
 	it("registers the main watchdog command and renderer in parent mode", () => {
 		const script = String.raw`
-			import registerSubagentExtension from "./index.ts";
+			import registerSubagentExtension from "./pi-subagents.ts";
 			const events = { on() { return () => {}; }, emit() {} };
 			const commands = [];
 			const renderers = [];
@@ -1750,7 +1750,7 @@ describe("subagent extension child mode", () => {
 
 	it("renders every message pi-subagents shows in main as a one-line [subagent] block", () => {
 		const script = String.raw`
-			import registerSubagentExtension from "./index.ts";
+			import registerSubagentExtension from "./pi-subagents.ts";
 			const events = { on() { return () => {}; }, emit() {} };
 			const messageRenderers = [];
 			const entryRenderers = [];
@@ -1814,7 +1814,7 @@ describe("subagent extension child mode", () => {
 
 	it("returns before registering anything in a child-hosting process", () => {
 		const script = String.raw`
-			import registerSubagentExtension from "./index.ts";
+			import registerSubagentExtension from "./pi-subagents.ts";
 			const calls = [];
 			const fakePi = new Proxy({}, {
 				get(_target, prop) {
@@ -1846,7 +1846,7 @@ describe("subagent extension child mode", () => {
 
 	it("returns before registering anything when the child host flag is set after import", () => {
 		const script = String.raw`
-			import registerSubagentExtension from "./index.ts";
+			import registerSubagentExtension from "./pi-subagents.ts";
 			import { SUBAGENT_CHILD_ENV } from "./src/runs/shared/child-runtime-config.ts";
 			process.env[SUBAGENT_CHILD_ENV] = "1";
 			const calls = [];
@@ -1881,13 +1881,13 @@ describe("subagent extension child mode", () => {
 
 	it("tells the user to restart Pi when the installed version changed after load", () => {
 		const root = fs.mkdtempSync(path.join(os.tmpdir(), "pi-subagents-stale-load-"));
-		for (const file of ["index.ts", "package.json", "src/runs/shared/herdr-pi-protocol.ts", "src/shared/package-version.ts"]) {
+		for (const file of ["pi-subagents.ts", "package.json", "src/runs/shared/herdr-pi-protocol.ts", "src/shared/package-version.ts"]) {
 			fs.mkdirSync(path.dirname(path.join(root, file)), { recursive: true });
 			fs.copyFileSync(path.join(projectRoot, file), path.join(root, file));
 		}
 		const script = String.raw`
 			import * as fs from "node:fs";
-			import registerSubagentExtension from "./index.ts";
+			import registerSubagentExtension from "./pi-subagents.ts";
 			registerSubagentExtension({});
 			const manifest = JSON.parse(fs.readFileSync("package.json", "utf-8"));
 			fs.writeFileSync("package.json", JSON.stringify({ ...manifest, version: "999.0.0" }));
@@ -1904,7 +1904,7 @@ describe("subagent extension child mode", () => {
 
 	it("does not double-register the child-safe subagent tool when index and fanout-child both load", () => {
 		const script = String.raw`
-			import registerSubagentExtension from "./index.ts";
+			import registerSubagentExtension from "./pi-subagents.ts";
 			import registerFanoutChildSubagentExtension from "./src/extension/fanout-child.ts";
 			import { SUBAGENT_CHILD_ENV } from "./src/runs/shared/child-runtime-config.ts";
 			process.env[SUBAGENT_CHILD_ENV] = "1";

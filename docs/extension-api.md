@@ -723,4 +723,4 @@ The main runtime files in this repository:
 
 ### Published package vs source checkout
 
-The npm tarball ships TypeScript compiler output with the same file layout and a compiled `index.js` entry. A Git checkout continues to run `index.ts` directly, so local extension development does not require a build step. Run `npm run pack:pkg` to build and pack the same artifact published to npm.
+The npm tarball ships TypeScript compiler output with the same file layout and a compiled `pi-subagents.js` entry. A Git checkout continues to run `pi-subagents.ts` directly, so local extension development does not require a build step. Run `npm run pack:pkg` to build and pack the same artifact published to npm.

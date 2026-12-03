@@ -74,7 +74,7 @@ void result.isError;
 				allowImportingTsExtensions: true,
 				baseUrl: consumerRoot,
 				paths: {
-					"pi-subagents": [path.join(projectRoot, "index.ts")],
+					"pi-subagents": [path.join(projectRoot, "pi-subagents.ts")],
 					"pi-subagents/workflow-resources": [path.join(projectRoot, "src/api/workflow-resources.ts")],
 				"@earendil-works/pi-agent-core": [path.join(projectRoot, "node_modules", "@earendil-works", "pi-agent-core", "dist", "index.d.ts")],
 				},
@@ -108,20 +108,20 @@ test("published extension APIs use supported package entrypoints", async () => {
 	const packageJson = JSON.parse(fs.readFileSync(path.join(projectRoot, "package.json"), "utf-8"));
 
 	assert.equal(packageJson.private, true, "the source checkout must not be publishable");
-	assert.deepEqual(packageJson.pi?.extensions, ["./index.ts"]);
-	assert.equal(packageJson.files?.includes("index.ts"), true);
+	assert.deepEqual(packageJson.pi?.extensions, ["./pi-subagents.ts"]);
+	assert.equal(packageJson.files?.includes("pi-subagents.ts"), true);
 	assert.equal(packageJson.files?.includes("*.mjs"), true);
 	assert.equal(fs.existsSync(path.join(projectRoot, "async-retention-discovery-worker.mjs")), true);
 	assert.equal(packageJson.files?.includes("workflow-script-worker.cjs"), true);
 	assert.equal(packageJson.files?.includes("workflow-script-process.cjs"), true);
-	const entrySource = fs.readFileSync(path.join(projectRoot, "index.ts"), "utf-8");
+	const entrySource = fs.readFileSync(path.join(projectRoot, "pi-subagents.ts"), "utf-8");
 	assert.match(entrySource, /import type \{\} from "\.\/src\/types\/pi-runtime-compat\.d\.ts";/);
 	assert.equal(entrySource.includes('export { default } from "./src/extension/index.ts";'), false);
 	assert.match(entrySource, /process\.env\.PI_SUBAGENT_CHILD === "1"/);
 	assert.match(entrySource, /await import\("\.\/src\/extension\/index\.ts"\)/);
 	assert.equal(fs.existsSync(path.join(projectRoot, "src", "api", "delegation.ts")), true);
 	assert.deepEqual(packageJson.exports, {
-		".": "./index.ts",
+		".": "./pi-subagents.ts",
 		"./agents": "./src/api/agents.ts",
 		"./inspectors": "./src/api/inspectors.ts",
 		"./background-work": "./src/api/background-work.ts",

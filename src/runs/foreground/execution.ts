@@ -51,7 +51,7 @@ import {
 	boundStreamedRecentOutput,
 	boundStreamedToolCalls,
 } from "../../shared/utils.ts";
-import { resolveSkillsWithFallback } from "../../agents/skills.ts";
+import { buildSkillInjection, resolveSkillsWithFallback } from "../../agents/skills.ts";
 import { createPartialOutputTracker, formatPartialOutput, type PartialOutputCause } from "../shared/partial-output.ts";
 import { effectiveToolTimeoutMs, formatToolTimeoutMessage, resolveToolTimeoutMs, toolTimeoutCallKey, toolTimeoutFromEnv } from "../shared/tool-timeout.ts";
 import { preflightLaunchCwd } from "../shared/launch-cwd.ts";
@@ -1851,7 +1851,10 @@ async function runSyncCompletionInner(
 		agent.skillPath,
 		agent.filePath ? path.dirname(agent.filePath) : skillCwd,
 	);
-	const systemPrompt = buildEffectiveSystemPrompt({ agent, resolvedSkills, cwd: skillCwd });
+	// Fork children reuse the parent's message prefix for provider cache hits, so the system prompt stays free of
+	// per-run content: named skills are injected into the task message instead, which sits after the copied history.
+	const forkSkillInjection = options.context === "fork" && resolvedSkills.length > 0 ? buildSkillInjection(resolvedSkills) : undefined;
+	const systemPrompt = buildEffectiveSystemPrompt({ agent, resolvedSkills: forkSkillInjection ? [] : resolvedSkills, cwd: skillCwd });
 
 	const { model: selectedModel, requestedModel } = resolveModelSelection(
 		options.modelOverride ?? agent.model,
@@ -1950,7 +1953,7 @@ async function runSyncCompletionInner(
 	const candidate = selectedModel;
 	const verifyModel = Boolean(candidate) && !options.modelOverrideFromParent;
 	let lastResult: SingleResult | undefined;
-	let recoveryPrompt = task;
+	let recoveryPrompt = forkSkillInjection ? `${forkSkillInjection}\n\n${task}` : task;
 	let stagedIndexBaseline: string | undefined;
 	if (effectiveAcceptance.preserveStagedIndex) {
 		try {

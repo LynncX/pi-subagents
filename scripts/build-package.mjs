@@ -26,7 +26,7 @@ for (const relativePath of [
 	...expectedRootModules,
 	...staticFiles,
 	...expectedDirectories,
-	"index.ts",
+	"pi-subagents.ts",
 	"src",
 	"package.json",
 	"tsconfig.json",
@@ -72,7 +72,7 @@ for (const field of copyFields) {
 // import.meta.url of its compiled file, so paths to agents, prompts, runners and package.json do not change.
 const bundleEntries = Object.entries(sourcePackage.exports).map(([name, target]) => {
 	if (typeof target !== "string" || !target.endsWith(".ts")) throw new Error(`Unsupported package export ${name}: ${String(target)}`);
-	return { name, target, out: name === "." ? "index" : name.slice(2) };
+	return { name, target, out: name === "." ? "pi-subagents" : name.slice(2) };
 });
 const compiledModuleUrls = new Set();
 await build({
@@ -105,7 +105,7 @@ for (const compiled of compiledModuleUrls) {
 	if (!fs.existsSync(path.join(output, compiled))) throw new Error(`Bundled module points at a missing compiled file: ${compiled}`);
 }
 
-publishedPackage.types = "./index.d.ts";
+publishedPackage.types = "./pi-subagents.d.ts";
 publishedPackage.exports = Object.fromEntries(bundleEntries.map(({ name, target, out }) => {
 	const base = target.slice(0, -3);
 	if (!fs.existsSync(path.join(output, `${base.slice(2)}.d.ts`))) throw new Error(`Missing compiled package export: ${base}.d.ts`);
@@ -114,6 +114,6 @@ publishedPackage.exports = Object.fromEntries(bundleEntries.map(({ name, target,
 }));
 publishedPackage.pi = {
 	...sourcePackage.pi,
-	extensions: ["./bundle/index.js"],
+	extensions: ["./bundle/pi-subagents.js"],
 };
 fs.writeFileSync(path.join(output, "package.json"), `${JSON.stringify(publishedPackage, null, 2)}\n`);

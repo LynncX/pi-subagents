@@ -16,7 +16,7 @@ describe("async compaction resume", () => {
 		const script = String.raw`
 			import os from "node:os";
 			import path from "node:path";
-			import registerSubagentExtension from "./index.ts";
+			import registerSubagentExtension from "./pi-subagents.ts";
 			import { installCompactionInterruptionCapture } from "./src/shared/compaction-interruption.ts";
 			const handlers = new Map();
 			const events = { listeners: new Map(), on(name, handler) { this.listeners.set(name, handler); return () => this.listeners.delete(name); }, emit(name, payload) { this.listeners.get(name)?.(payload); } };
@@ -121,7 +121,7 @@ describe("async compaction resume", () => {
 		const script = String.raw`
 			import os from "node:os";
 			import path from "node:path";
-			import registerSubagentExtension from "./index.ts";
+			import registerSubagentExtension from "./pi-subagents.ts";
 			const handlers = new Map();
 			const events = { listeners: new Map(), on(name, handler) { this.listeners.set(name, handler); return () => this.listeners.delete(name); }, emit(name, payload) { this.listeners.get(name)?.(payload); } };
 			const widgets = [];
@@ -148,7 +148,7 @@ describe("async compaction resume", () => {
 
 	it("ignores stale cached UI context during compaction lifecycle callbacks", () => {
 		const script = String.raw`
-			import registerSubagentExtension from "./index.ts";
+			import registerSubagentExtension from "./pi-subagents.ts";
 			const handlers = new Map();
 			const events = { listeners: new Map(), on(name, handler) { this.listeners.set(name, handler); return () => this.listeners.delete(name); }, emit(name, payload) { this.listeners.get(name)?.(payload); } };
 			const sent = [];

@@ -710,7 +710,7 @@ describe("supervisor ask registration", () => {
 			import os from "node:os";
 			import path from "node:path";
 			import { randomUUID } from "node:crypto";
-			import registerExtension from "./index.ts";
+			import registerExtension from "./pi-subagents.ts";
 			import { resolveSupervisorChannelDir, ensureSupervisorChannelDir } from "./src/intercom/native-supervisor-channel.ts";
 			const root = fs.mkdtempSync(path.join(os.tmpdir(), "supervisor-owner-"));
 			const channels = [];

@@ -141,7 +141,7 @@ describe("registered subagent tools with options", () => {
 		fs.writeFileSync(path.join(cwd, "flow.js"), "return 1;\n");
 		const script = String.raw`
 			import assert from "node:assert/strict";
-			import registerSubagentExtension from "./index.ts";
+			import registerSubagentExtension from "./pi-subagents.ts";
 			import registerFanoutChildSubagentExtension from "./src/extension/fanout-child.ts";
 			const tools = {};
 			const makePi = (name) => new Proxy({

@@ -7,7 +7,7 @@
   "license": "MIT",
   "type": "module",
   "exports": {
-    ".": "./index.ts",
+    ".": "./pi-subagents.ts",
     "./background-work": "./src/api/background-work.ts",
     "./external-job-provider": "./src/api/external-job-provider.ts",
     "./external-runs": "./src/api/external-runs.ts",
@@ -46,7 +46,7 @@
     "pi-subagents": "install.mjs"
   },
   "files": [
-    "index.ts",
+    "pi-subagents.ts",
     "src/**/*.ts",
     "*.mjs",
     "workflow-script-worker.cjs",
@@ -62,7 +62,7 @@
     "build:pkg": "node scripts/build-package.mjs",
     "pack:pkg": "npm run build:pkg && npm pack ./dist-pkg",
     "typecheck": "tsc --noEmit",
-    "lint": "oxlint index.ts src scripts",
+    "lint": "oxlint pi-subagents.ts src scripts",
     "test": "npm run test:unit",
     "test:unit": "node --experimental-strip-types --import ./test/support/isolated-temp-root.mjs --test test/unit/*.test.ts",
     "test:integration": "node --experimental-strip-types --import ./test/support/register-loader.mjs --test test/integration/*.test.ts",
@@ -70,7 +70,7 @@
   },
   "pi": {
     "extensions": [
-      "./index.ts"
+      "./pi-subagents.ts"
     ],
     "skills": [
       "./skills"

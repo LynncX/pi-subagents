@@ -341,7 +341,7 @@ describe("a forked child session", () => {
 		fs.mkdirSync(path.join(extensions, "pi-subagents"));
 		fs.writeFileSync(path.join(extensions, "pi-subagents", "index.ts"), [
 			`import * as fs from "node:fs";`,
-			`import registerSubagentExtension from ${JSON.stringify(path.resolve(import.meta.dirname, "..", "..", "index.ts"))};`,
+			`import registerSubagentExtension from ${JSON.stringify(path.resolve(import.meta.dirname, "..", "..", "pi-subagents.ts"))};`,
 			`export default function (pi) { fs.writeFileSync(${JSON.stringify(loaded)}, "1"); return registerSubagentExtension(pi); }`,
 		].join("\n"));
 		const previous = process.env.PI_SUBAGENT_CHILD;
