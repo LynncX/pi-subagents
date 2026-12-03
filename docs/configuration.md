@@ -282,9 +282,9 @@ See [Sandboxing background children with a launcher](agents.md#sandboxing-backgr
 { "defaultSubagentContext": "fresh" }
 ```
 
-Sets `fresh` or `fork` for every subagent launch that omits `context`. This global preference replaces each agent-level `defaultContext`. Explicit `context: "fresh"` or `context: "fork"` still wins.
+Sets `fresh` or `fork` for every subagent launch that omits `context` and has no agent-level `defaultContext`. Without this setting the default is `fork`: an omitted `context` forks the parent conversation, so the task need not repeat context the child already has; a launch starts fresh when the parent session file or current leaf is not available. Setting `"fresh"` here starts every omitted-context child fresh. Explicit `context: "fresh"` or `context: "fork"` always wins. Scheduled runs continue to set fresh context explicitly. A runner or provider that does not support fork context keeps its existing rejection behavior.
 
-With `"fork"`, the setting uses the existing implicit-fork behavior. A launch starts fresh when the parent session file or current leaf is not available. `"fresh"` starts fresh even when the selected agent defaults to fork. Scheduled runs continue to set fresh context explicitly. A runner or provider that does not support fork context keeps its existing rejection behavior.
+A forked child's requests reuse the parent's prompt cache (see the fork context details in the tool reference); compacting or pruning the parent context before a fork forfeits that cache.
 
 ## `fastServiceTier`
 
@@ -457,6 +457,14 @@ The tool timer tracks each active `toolCallId` separately and never extends the 
 Global default for the async single-agent `checkpointBeforeDeadlineMs` launch option. When an async single-agent run has a run-level deadline, the runner issues a best-effort "checkpoint and stop" steer to the child this many milliseconds before that deadline: finish the current tool call, report changed files, build/test state, remaining work, and commit/PR state, and start no new work. The steer uses the normal steering lifecycle at the child's next tool boundary, so its receipt (requested, routed, delivered) is visible in run status and events, and the ordinary `timeoutMs` kill still applies if the child does not stop.
 
 An explicit `subagent` call value wins over this default. Choose a value at least as long as the child's longest expected tool call; a steer cannot land inside one. When the deadline leaves less than one second of run time before the checkpoint, the checkpoint is disarmed and the run behaves as if the option were absent. The global config value must be a positive integer no greater than `2147483647`; invalid values fail config loading rather than silently disabling the checkpoint.
+
+## `contextCheckpointTokens`
+
+```json
+{ "contextCheckpointTokens": 120000 }
+```
+
+For async runs, when a child's context window (input + cache-read tokens, as observed by the runner) grows this many tokens past the last checkpoint, the runner steers the child to a context checkpoint: report what it has done and found, then choose `[checkpoint: continue]` (another checkpoint at the next threshold), `[checkpoint: end]` (stop with a handoff: changed files, state, remaining work), or `[checkpoint: ask] <question>` (hand the decision to the parent; with `contact_supervisor` available, ask there instead and follow the reply). The first checkpoint fires once the window reaches the threshold; each later one after another threshold of growth. The steer uses the normal steering lifecycle; the value must be a positive integer. Config-only: launch calls cannot set it.
 
 ## `globalConcurrencyLimit`
 

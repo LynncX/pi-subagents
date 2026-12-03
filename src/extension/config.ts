@@ -14,7 +14,7 @@ import { validateDisabledFeatures } from "../shared/disabled-features.ts";
 
 // Explicit route identity, worktree, checkpoint, and tool-surface policies must not be silently
 // discarded and replaced by the built-in defaults after validation fails.
-const FAIL_CLOSED_CONFIG_KEYS = ["worktreeProvider", "worktreeBranchPrefix", "modelResponseAliases", "modelExclusions", "checkpointBeforeDeadlineMs", "disabledFeatures", "scheduledRuns", "authorityPolicy", "permissions", "toolBudget", "runnerLaunchers", "globalConcurrencyLimit"];
+const FAIL_CLOSED_CONFIG_KEYS = ["worktreeProvider", "worktreeBranchPrefix", "modelResponseAliases", "modelExclusions", "checkpointBeforeDeadlineMs", "contextCheckpointTokens", "disabledFeatures", "scheduledRuns", "authorityPolicy", "permissions", "toolBudget", "runnerLaunchers", "globalConcurrencyLimit"];
 
 const REMOVED_CONFIG_KEYS: Record<string, string> = {
 	toolActivation: "the subagent tool is now always declared, small and unchanging; remove the key",
@@ -195,6 +195,10 @@ function validateConfig(config: Record<string, unknown>): void {
 			|| config.checkpointBeforeDeadlineMs <= 0
 			|| config.checkpointBeforeDeadlineMs > 2_147_483_647)) {
 		throw new Error("config.checkpointBeforeDeadlineMs must be a positive integer no larger than 2147483647");
+	}
+	if (config.contextCheckpointTokens !== undefined
+		&& (typeof config.contextCheckpointTokens !== "number" || !Number.isInteger(config.contextCheckpointTokens) || config.contextCheckpointTokens <= 0)) {
+		throw new Error("config.contextCheckpointTokens must be a positive integer");
 	}
 	if (config.foregroundDetachShortcut !== undefined
 		&& (typeof config.foregroundDetachShortcut !== "string" || !isValidKeyId(config.foregroundDetachShortcut))) {

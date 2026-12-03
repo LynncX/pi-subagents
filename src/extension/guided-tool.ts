@@ -57,9 +57,9 @@ function agentSummary(description: string | undefined): string {
 }
 
 const LAUNCH_GUIDE = `Launch: subagent({agent, task, ...})
-- task: the child starts cold: goal, cwd, what it may change, evidence, done-when, what to return, when to stop
+- task: goal, constraints, what to change/return, done-when; the child inherits this conversation (fork default), so don't repeat context it has
 - cwd: working directory (default: yours)
-- context: "fresh" (default) or "fork" (the child gets this conversation)
+- context: "fork" (default) or "fresh" (cold start: self-contained task)
 - model: "provider/id", optional thinking suffix :low|medium|high|xhigh
 - output: file for the child's report, or false
 - label: 2-4 words for run lists

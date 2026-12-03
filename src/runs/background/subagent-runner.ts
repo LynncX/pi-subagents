@@ -220,6 +220,8 @@ export interface SubagentRunConfig {
 	/** Resolved configured hard per-tool-call timeout (ms); fast tools still have a default when undefined. */
 	toolTimeoutMs?: number;
 	/** Steer the running steps to checkpoint and stop this many ms before `deadlineAt`; absent = no checkpoint steer. */
+	/** Steer a running step to a continue/end/ask checkpoint when its context window grows this many tokens past the last checkpoint; absent = no context checkpoint. */
+	contextCheckpointTokens?: number;
 	checkpointBeforeDeadlineMs?: number;
 	toolBudget?: ResolvedToolBudget;
 	usageBudget?: UsageBudgetConfig;
@@ -2865,6 +2867,25 @@ export async function runSubagent(
 	const steeringMarkerPath = (requestId: string): string => path.join(asyncDir, "control", "steer-recovery", `${Buffer.from(requestId).toString("base64url")}.json`);
 	const checkInAfterMs = controlConfig.checkInAfterMs ?? CHECK_IN_INTERVAL_MS;
 	const checkInsSent = new Map<number, number>();
+	const contextCheckpointWindows = new Map<number, number>();
+	const maybeContextCheckpoint = (flatIndex: number, window: number, now: number): void => {
+		const threshold = config.contextCheckpointTokens;
+		if (threshold === undefined || window <= 0) return;
+		const last = contextCheckpointWindows.get(flatIndex);
+		if (last === undefined ? window < threshold : window - last < threshold) return;
+		contextCheckpointWindows.set(flatIndex, window);
+		const kTokens = Math.round(window / 1000);
+		const step = statusPayload.steps[flatIndex];
+		if (!step || step.status !== "running") return;
+		deliverSteerRequest({
+			type: "steer",
+			id: `context-checkpoint-${now}`,
+			ts: now,
+			mode: "steer",
+			source: "context-checkpoint",
+			message: `Context checkpoint from the runner: your context window is about ${kTokens}k tokens. First report briefly what you have done and found. Then choose exactly one and reply with its marker as the first line of your reply: \`[checkpoint: continue]\` to keep working (another checkpoint comes at the next threshold); \`[checkpoint: end]\` to stop now and finish with a handoff (changed files, state, remaining work); \`[checkpoint: ask] <question>\` to hand the decision to the parent — if contact_supervisor is available, ask there instead and follow its reply. Work in minimal mode: no new exploration unless it serves the remaining task.`,
+		});
+	};
 	const maybeEmitCheckIn = (flatIndex: number, now: number): void => {
 		if (config.deadlineAt !== undefined || config.timeoutMs !== undefined || statusStepConfigs[flatIndex]?.timeoutMs !== undefined) return;
 		const step = statusPayload.steps[flatIndex];
@@ -3279,6 +3300,7 @@ export async function runSubagent(
 				const previousInput = step.tokens?.input ?? 0;
 				const previousOutput = step.tokens?.output ?? 0;
 				step.tokens = { input: previousInput + input, output: previousOutput + output, total: previousInput + previousOutput + input + output, window, windowPeak: Math.max(step.tokens?.windowPeak ?? 0, window) };
+				maybeContextCheckpoint(flatIndex, window, Date.now());
 				const totalInput = statusPayload.totalTokens?.input ?? 0;
 				const totalOutput = statusPayload.totalTokens?.output ?? 0;
 				statusPayload.totalTokens = { input: totalInput + input, output: totalOutput + output, total: totalInput + totalOutput + input + output, window, windowPeak: Math.max(statusPayload.totalTokens?.windowPeak ?? 0, window) };

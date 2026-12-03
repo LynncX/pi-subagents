@@ -2795,6 +2795,8 @@ export interface ExtensionConfig {
 	autoResume?: boolean;
 	/** Set the context for launches that omit an explicit context. */
 	defaultSubagentContext?: "fresh" | "fork";
+	/** Steer a running background child to a continue/end/ask checkpoint once its context window grows this many tokens past the last checkpoint; absent = no context checkpoint. */
+	contextCheckpointTokens?: number;
 	/** Configure how every resolved fork session is prepared before child spawn. */
 	forkContext?: ForkContextConfig;
 	/** Optional shortcut that detaches the active foreground single-subagent run. */

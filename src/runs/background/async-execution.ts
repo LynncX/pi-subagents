@@ -335,6 +335,8 @@ interface AsyncSingleParams {
 	/** Optional per-call hard toolTimeoutMs override (highest precedence). */
 	toolTimeoutMs?: number;
 	/** Steer the child to checkpoint and stop this many ms before the run deadline (resolved call param ?? config). */
+	/** Steer the child to a continue/end/ask checkpoint when its context window grows this many tokens past the last checkpoint (from config). */
+	contextCheckpointTokens?: number;
 	checkpointBeforeDeadlineMs?: number;
 	toolBudget?: ResolvedToolBudget | ToolBudgetConfig;
 	usageBudget?: UsageBudgetConfig;
@@ -2344,6 +2346,7 @@ export function executeAsyncSingle(
 				deadlineAt,
 				toolTimeoutMs,
 				checkpointBeforeDeadlineMs: params.checkpointBeforeDeadlineMs,
+				contextCheckpointTokens: params.contextCheckpointTokens,
 				toolBudget: params.toolBudget,
 				usageBudget: params.usageBudget,
 				controlIntercomTarget,

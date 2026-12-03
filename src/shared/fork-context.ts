@@ -82,7 +82,7 @@ export interface SubagentLaunchContextInput {
 /** Resolve the actual launch context from explicit, global, and agent preferences. */
 export function resolveSubagentLaunchContext(input: SubagentLaunchContextInput): SubagentExecutionContext {
 	if (input.explicitContext !== undefined) return input.explicitContext;
-	const preferredContext = input.defaultSubagentContext ?? input.agentDefaultContext ?? "fresh";
+	const preferredContext = input.defaultSubagentContext ?? input.agentDefaultContext ?? "fork";
 	return preferredContext === "fork" && input.canUseImplicitFork ? "fork" : "fresh";
 }
 
