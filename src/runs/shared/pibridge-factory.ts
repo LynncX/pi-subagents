@@ -122,7 +122,7 @@ export async function probePibridgeAlive(binding: AgentBinding, timeoutMs = 500)
 	if (!binding.sessionId) return false;
 	const { waitForPibridgeSocket } = await import("./pibridge-host.ts");
 	try {
-		await waitForPibridgeSocket(pibridgeSocketPathFor(binding.sessionId), timeoutMs, 50);
+		await waitForPibridgeSocket(pibridgeSocketPathFor(binding.sessionId), timeoutMs, 50, binding.sessionId);
 		return true;
 	} catch {
 		return false;

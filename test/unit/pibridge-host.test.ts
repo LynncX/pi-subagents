@@ -124,7 +124,7 @@ describe("pibridge-host", () => {
 		const dir = fs.mkdtempSync(path.join(os.tmpdir(), "pb-host-"));
 		const socketPath = path.join(dir, "child.sock");
 		try {
-			await assert.rejects(waitForPibridgeSocket(socketPath, 200, 50), /did not open its socket/);
+			await assert.rejects(waitForPibridgeSocket(socketPath, 200, 50), /did not prove itself/);
 			const server = net.createServer(() => {});
 			await new Promise<void>((resolve) => server.listen(socketPath, resolve));
 			await waitForPibridgeSocket(socketPath, 2_000, 50);
