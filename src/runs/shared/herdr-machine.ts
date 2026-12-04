@@ -283,6 +283,7 @@ function resolveHerdrCoreLocalPlacement(input: { cwd: string; stepCwd?: string; 
 export function resolveMachinePlacement(input: ResolveHerdrMachinePlacementInput): MachinePlacement {
 	const requested = validateMachineName(input.machine);
 	const settings = input.settings ?? readMachineSettings(input.cwd, [requested]);
+	if (requested === "pibridge") return { machine: { provider: "pibridge", id: "local", cwd: resolveLocalLaunchCwd(input.cwd, input.stepCwd) } };
 	if (requested === REX_LOCAL_MACHINE) {
 		if (settings?.rex) throw new Error("Machine 'local' is reserved for this machine; give the Rex SSH host in subagents.machines.local.rex another name.");
 		const env = input.env ?? process.env;

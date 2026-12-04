@@ -778,8 +778,12 @@ export function childSessionFactory(): ChildSessionFactory {
 function createLazyPlacementFactory(local: ChildSessionFactory): ChildSessionFactory {
 	let placed: ChildSessionFactory | undefined;
 	const factory = async () => placed ??= (await import("./herdr-placed-run.ts")).createPlacementAwareChildSessionFactory(local);
+	const pibridge = async () => (await import("./pibridge-factory.ts")).createPibridgeChildSessionFactory();
 	return {
-		async create(launch) { return launch.machine ? (await factory()).create(launch) : local.create(launch); },
+		async create(launch) {
+			if (launch.machine?.provider === "pibridge") return (await pibridge()).create(launch);
+			return launch.machine ? (await factory()).create(launch) : local.create(launch);
+		},
 		async dispose() { await (placed ?? local).dispose(); },
 		async disposeForParent(parentSessionFile) { await (placed ?? local).disposeForParent(parentSessionFile); },
 	};

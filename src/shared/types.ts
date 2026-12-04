@@ -1853,7 +1853,14 @@ export interface HerdrCoreLocalMachineReference {
 }
 
 /** Where a placed native Pi child runs. A reference without `target` is on this machine. */
-export type PlacementMachineReference = HerdrMachineReference | HerdrLocalMachineReference | HerdrCoreLocalMachineReference | RexMachineReference;
+/** `machine: "pibridge"`: a local pi-bridge child in a herdr/tmux/headless TUI, reusable across dispatches by agent name. */
+export interface PibridgeMachineReference {
+	provider: "pibridge";
+	id: "local";
+	cwd: string;
+}
+
+export type PlacementMachineReference = HerdrMachineReference | HerdrLocalMachineReference | HerdrCoreLocalMachineReference | RexMachineReference | PibridgeMachineReference;
 
 export interface ExternalCliMachineStatus extends HerdrMachineReference {
 	remoteGit?: HerdrRemoteGitStatus;
@@ -2417,6 +2424,8 @@ export interface SubagentState {
 	/** Runtime mission-store snapshot used by optional inspector context. */
 	missionStoreConfig?: MissionStoreConfig;
 	parentSessionFile?: string | null;
+	/** Unregister for this session's pi-bridge child report sink; cleared on runtime cleanup. */
+	pibridgeReportUnregister?: () => void;
 	/** Extension-owned roots trusted for child session transcript reads. */
 	trustedSessionRoots?: string[];
 	/** Pi sessions base that caps exact runtime-recorded session file trust. */
