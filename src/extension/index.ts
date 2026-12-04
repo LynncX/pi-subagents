@@ -40,8 +40,6 @@ import { registerPromptTemplateDelegationBridge } from "../slash/prompt-template
 import { registerMainWatchdog } from "../watchdog/register-main.ts";
 import { registerSlashSubagentBridge } from "../slash/slash-bridge.ts";
 import { createNativeSupervisorChannel, topLevelSupervisorTool } from "../intercom/native-supervisor-channel.ts";
-import { deliverSubagentIntercomMessageEvent } from "../intercom/result-intercom.ts";
-import { registerPibridgeReportSink } from "../runs/shared/pibridge-factory.ts";
 import { renderSubagentEntry, renderSubagentMessage, SUBAGENT_ENTRY_TYPES, SUBAGENT_MESSAGE_TYPES } from "../tui/subagent-messages.ts";
 import { registerHerdrStatusBridge, type HerdrStatusRun } from "../integrations/herdr-status.ts";
 import { registerProgramStatusReporter } from "../integrations/program-status.ts";
@@ -980,14 +978,6 @@ export default function registerSubagentExtension(pi: ExtensionAPI): void {
 		owedResultRunIds.clear();
 		deliveredRunIds.clear();
 		state.parentSessionFile = ctx.sessionManager.getSessionFile();
-		// pi-bridge children report back through their comm tool; deliver into this session via the intercom stack,
-		// which already owns the insert timing (tool-result boundary / settled) and the wake handshake.
-		if (state.parentSessionFile && !state.pibridgeReportUnregister) {
-			const parentSessionId = ctx.sessionManager.getSessionId() || "";
-			state.pibridgeReportUnregister = registerPibridgeReportSink(state.parentSessionFile, ({ from, text }) => {
-				void deliverSubagentIntercomMessageEvent(pi.events, parentSessionId, `[subagent report] from '${from}': ${text}`, 500, { source: "pibridge" });
-			});
-		}
 		state.trustedSessionFileRoot = state.parentSessionFile ? path.join(getAgentDir(), "sessions") : undefined;
 		state.trustedSessionRoots = [...new Set([
 			...(config.defaultSessionDir ? [path.resolve(expandTilde(config.defaultSessionDir))] : []),
@@ -1134,8 +1124,6 @@ export default function registerSubagentExtension(pi: ExtensionAPI): void {
 			state.supervisorOwnerSessionId = null;
 			state.statusProjectionSessionId = null;
 			state.parentSessionFile = null;
-			state.pibridgeReportUnregister?.();
-			state.pibridgeReportUnregister = undefined;
 			if (runtimeEntry.sessionManager && runtimeRegistry.bySessionManager.get(runtimeEntry.sessionManager) === runtimeEntry) {
 				runtimeRegistry.bySessionManager.delete(runtimeEntry.sessionManager);
 			}

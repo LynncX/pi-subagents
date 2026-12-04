@@ -1,5 +1,7 @@
 import * as fs from "node:fs";
+import type { PiBridgeSession } from "./pibridge-session.ts";
 import type { PibridgeInjectMessage } from "./pibridge-protocol.ts";
+import type { AgentBinding } from "./pibridge-agents.ts";
 
 /**
  * Context-align engine (parent side only; the child never sees the concept).
@@ -133,4 +135,39 @@ export function computeAlignDelta(sessionFile: string, point: AlignPoint, option
 		messages.push({ role: entry.message!.role === "assistant" ? "assistant" : "user", text });
 	}
 	return { messages, newPoint: { entryId: last?.id ?? calibrated.entryId } };
+}
+
+/**
+ * Wrap a session so its first prompt is preceded by the aligned parent context
+ * delta (via the bridge's neutral inject). The binding's align point advances
+ * only after a successful injection; any alignment failure degrades visibly.
+ */
+export function withAlignInjection(session: PiBridgeSession, input: { parentSessionFile: string; binding: AgentBinding; agentName: string; ownReports?: ReadonlySet<string>; fallbackNotice?: (message: string) => void }): PiBridgeSession {
+	const originalPrompt = session.prompt.bind(session);
+	let aligned = false;
+	session.prompt = async (text: string): Promise<void> => {
+		if (aligned || !input.binding.alignPoint) return originalPrompt(text);
+		aligned = true;
+		let delta: ReturnType<typeof computeAlignDelta>;
+		try {
+			delta = computeAlignDelta(input.parentSessionFile, input.binding.alignPoint, { excludeEntryIds: input.ownReports });
+		} catch (error) {
+			input.fallbackNotice?.(`pi-bridge: alignment for '${input.agentName}' failed (${error instanceof Error ? error.message : String(error)}); the child keeps its last aligned context.`);
+			return originalPrompt(text);
+		}
+		if (delta.messages.length) await session.inject(delta.messages);
+		input.binding.alignPoint = delta.newPoint;
+		return originalPrompt(text);
+	};
+	return session;
+}
+
+/** Id of the parent session's last message entry; a fresh fork aligns up to here. */
+export function lastEntryId(sessionFile: string): string | undefined {
+	try {
+		const entries = readSessionEntries(sessionFile).filter((entry) => entry.type === "message");
+		return entries.at(-1)?.id;
+	} catch {
+		return undefined;
+	}
 }

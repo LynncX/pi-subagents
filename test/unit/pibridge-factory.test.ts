@@ -4,128 +4,121 @@ import * as net from "node:net";
 import * as os from "node:os";
 import * as path from "node:path";
 import { describe, it } from "node:test";
-import { encodePibridgeFrame, PIBRIDGE_PROTOCOL, PibridgeFrameDecoder } from "../../src/runs/shared/pibridge-protocol.ts";
-import { dispatchPibridgeAgent, piArgsFromLaunch, pibridgeSocketPathFor } from "../../src/runs/shared/pibridge-factory.ts";
-import type { PibridgeLaunchSpec } from "../../src/runs/shared/pibridge-host.ts";
-import type { ChildSessionLaunch } from "../../src/runs/shared/child-session.ts";
+import { dispatchPibridgeAgent } from "../../src/runs/shared/pibridge-factory.ts";
+import type { LaunchedPibridgeChild, PibridgeRegistryEntry } from "../../src/runs/shared/pibridge-host.ts";
 
-interface FakeServer { close(): Promise<void> }
-
-/** Fake launcher: records the spec and actually binds the child's fake socket. */
-function fakeLauncher(launchedSpecs: PibridgeLaunchSpec[], servers: FakeServer[]): (input: { agentName: string; revived?: boolean; piArgs?: string[] }) => Promise<{ spec: PibridgeLaunchSpec; ready: Promise<void> }> {
-	return async (input) => {
-		const sessionId = `sid${Math.random().toString(36).slice(2, 12)}xx`;
-		const spec: PibridgeLaunchSpec = { kind: "headless", command: "pi", args: input.piArgs ?? [], socketPath: pibridgeSocketPathFor(sessionId), sessionId, title: `${input.agentName}${input.revived ? " [revived]" : ""}` };
-		launchedSpecs.push(spec);
-		const connections: net.Socket[] = [];
-		const server = net.createServer((conn) => {
-			connections.push(conn);
-			conn.on("error", () => {});
-			conn.write(encodePibridgeFrame({ v: PIBRIDGE_PROTOCOL, sessionId, type: "ready", pid: process.pid, model: "test/model" }));
-			const decoder = new PibridgeFrameDecoder();
-			conn.on("data", (chunk: Buffer) => {
-				for (const frame of decoder.push(chunk)) {
-				conn.write(encodePibridgeFrame({ ...frame, sessionId, type: "accepted" }));
-				conn.write(encodePibridgeFrame({ ...frame, sessionId, type: "done", ok: true }));
+/** Same minimal fake bridge as the session test, for the reuse path. */
+function startFakeBridge(socketPath: string) {
+	const sockets = new Set<net.Socket>();
+	const server = net.createServer((conn) => {
+		sockets.add(conn);
+		conn.write(`${JSON.stringify({ v: 2, seq: 0, type: "hello", sessionId: "live-1", sessionFile: "/bound.jsonl" })}\n`);
+		conn.on("data", (chunk: Buffer) => {
+			const text = chunk.toString("utf8");
+			for (const line of text.split("\n")) {
+				if (!line.trim()) continue;
+				const req = JSON.parse(line) as { id: string };
+				conn.write(`${JSON.stringify({ v: 2, id: req.id, type: "response", success: true, data: {} })}\n`);
 			}
-			});
 		});
-		await new Promise<void>((resolve, reject) => { server.once("error", reject); server.listen(spec.socketPath, resolve); });
-		servers.push({ close: async () => { for (const conn of connections) conn.destroy(); await new Promise<void>((resolve) => server.close(() => resolve())); } });
-		return { spec, ready: Promise.resolve() };
+	});
+	return {
+		ready: new Promise<void>((resolve) => server.listen(socketPath, () => resolve())),
+		close: () => new Promise<void>((resolve) => {
+			for (const conn of sockets) conn.destroy();
+			server.close(() => resolve());
+		}),
 	};
 }
 
-async function closeAll(servers: FakeServer[]): Promise<void> {
-	for (const server of servers) await server.close().catch(() => {});
+function fakeLaunchChild(entry: Partial<PibridgeRegistryEntry> & { pid: number; socketPath: string }): typeof import("../../src/runs/shared/pibridge-host.ts").launchPibridgeChild {
+	return (async () => ({
+		spec: { command: "fake", args: [], steps: [], title: "fake", kind: "headless" as const },
+		registered: Promise.resolve({ protocol: 2, sessionId: null, sessionFile: null, cwd: "/tmp", startedAt: "", ...entry } as PibridgeRegistryEntry),
+	})) as unknown as LaunchedPibridgeChild extends infer T ? T : never;
 }
 
-function minimalLaunch(overrides: Partial<ChildSessionLaunch> = {}): ChildSessionLaunch {
-	return {
-		cwd: process.cwd(),
-		storage: { kind: "default" },
-		extensionPaths: [],
-		noSkills: true,
-		noContextFiles: true,
-		runtime: { depth: 1, agent: "worker", childIndex: 0, nestedRoute: undefined, permissions: undefined, toolBudget: undefined, watchdogConfig: undefined } as ChildSessionLaunch["runtime"],
-		...overrides,
-	} as ChildSessionLaunch;
+function launchInput() {
+	return { cwd: "/tmp", agentName: "worker", piArgs: [] };
 }
 
-describe("piArgsFromLaunch", () => {
-	it("maps launch fields to pi CLI args and fork/resume sources", () => {
-		const args = piArgsFromLaunch(minimalLaunch({ model: "prov/model:high", tools: ["bash", "read"], excludeTools: ["write"] } as Partial<ChildSessionLaunch> as ChildSessionLaunch), { forkParent: "/tmp/parent.jsonl" });
-		assert.ok(args.includes("--fork"));
-		assert.deepEqual(args.slice(args.indexOf("--fork") + 1, args.indexOf("--fork") + 2), ["/tmp/parent.jsonl"]);
-		assert.ok(args.includes("--model"));
-		assert.deepEqual(args.slice(args.indexOf("--tools") + 1, args.indexOf("--tools") + 2), ["bash,read"]);
-		assert.ok(args.includes("--no-skills"));
-		const resume = piArgsFromLaunch(minimalLaunch(), { resumeFile: "/tmp/child.jsonl" });
-		assert.deepEqual(resume.slice(0, 2), ["--session", "/tmp/child.jsonl"]);
-	});
-});
-
-describe("dispatchPibridgeAgent", () => {
-	it("forks on first dispatch and writes the binding", async () => {
+describe("pibridge-factory dispatch", () => {
+	it("forks a fresh child and binds it via the registry entry", async () => {
 		const dir = fs.mkdtempSync(path.join(os.tmpdir(), "pb-fac-"));
-		const parent = path.join(dir, "parent.jsonl");
-		fs.writeFileSync(parent, "{}\n");
-		const specs: PibridgeLaunchSpec[] = [];
-		const servers: FakeServer[] = [];
+		process.env.PI_BRIDGE_REGISTRY = path.join(dir, "registry.json");
+		const registryFile = process.env.PI_BRIDGE_REGISTRY!;
+		const entry = { pid: 11, socketPath: path.join(dir, "11.sock"), sessionId: "native-fork", sessionFile: "/sessions/fork.jsonl" };
+		fs.writeFileSync(registryFile, "[]");
+		const fake = startFakeBridge(entry.socketPath);
+		await fake.ready;
 		try {
-			const launched = await dispatchPibridgeAgent({ launch: minimalLaunch(), parentSessionFile: parent }, { launchChild: fakeLauncher(specs, servers) as never });
-			console.log("FORK-TEST: dispatched", launched.action);
-			assert.equal(launched.action, "fork");
-			assert.equal(specs.length, 1);
-			assert.ok(specs[0]!.title === "worker");
-			const binding = JSON.parse(fs.readFileSync(path.join(dir, "pibridge-agents.json"), "utf8")) as { agents: { worker?: { sessionId?: string } } };
-			assert.equal(binding.agents.worker?.sessionId, specs[0]!.sessionId);
-			await launched.session.dispose();
+			const parent = path.join(dir, "parent.jsonl");
+			fs.writeFileSync(parent, `${JSON.stringify({ type: "session" })}\n${JSON.stringify({ type: "message", id: "m1", message: { role: "user", content: "task" } })}\n`);
+			const result = await dispatchPibridgeAgent({ launch: { cwd: "/tmp", runtime: { agent: "worker", runId: "r1" } } as never, parentSessionFile: parent }, { launchChild: fakeLaunchChild(entry) as never });
+			assert.equal(result.action, "fork");
+			const table = JSON.parse(fs.readFileSync(path.join(dir, "pibridge-agents.json"), "utf8")) as { agents: Record<string, { sessionId?: string; alignPoint?: { entryId: string } }> };
+			assert.equal(table.agents.worker!.sessionId, "native-fork");
+			assert.equal(table.agents.worker!.alignPoint!.entryId, "m1");
+			await result.session.dispose();
 		} finally {
-			await closeAll(servers);
+			await fake.close();
+			delete process.env.PI_BRIDGE_REGISTRY;
 			fs.rmSync(dir, { recursive: true, force: true });
 		}
 	});
 
-	it("revives a bound agent whose process is gone", async () => {
+	it("reuses the live socket of a bound child instead of launching", async () => {
 		const dir = fs.mkdtempSync(path.join(os.tmpdir(), "pb-fac-"));
-		const parent = path.join(dir, "parent.jsonl");
-		fs.writeFileSync(parent, "{}\n");
-		const specs: PibridgeLaunchSpec[] = [];
-		const servers: FakeServer[] = [];
+		process.env.PI_BRIDGE_REGISTRY = path.join(dir, "registry.json");
+		const registryFile = process.env.PI_BRIDGE_REGISTRY!;
+		const socketPath = path.join(dir, "live.sock");
+		const fake = startFakeBridge(socketPath);
+		await fake.ready;
+		fs.writeFileSync(registryFile, JSON.stringify([{ pid: 22, socketPath, protocol: 2, sessionId: "live-1", sessionFile: "/bound.jsonl", cwd: "/tmp", startedAt: "" }]));
+		fs.writeFileSync(path.join(dir, "pibridge-agents.json"), JSON.stringify({ agents: { worker: { sessionFile: "/bound.jsonl", sessionId: "live-1" } } }));
+		let launched = false;
 		try {
-			const first = await dispatchPibridgeAgent({ launch: minimalLaunch(), parentSessionFile: parent }, { launchChild: fakeLauncher(specs, servers) as never });
-			await first.session.dispose();
-			// Simulate the child process dying: its socket stops serving.
-			await servers[0]!.close().catch(() => {});
-			// The dispatch must launch again (revive), not error.
-			const second = await dispatchPibridgeAgent({ launch: minimalLaunch(), parentSessionFile: parent }, { launchChild: fakeLauncher(specs, servers) as never });
-			assert.equal(second.action, "revive");
-			assert.equal(specs.length, 2);
-			assert.equal(specs[1]!.title, "worker [revived]");
-			assert.deepEqual(specs[1]!.args.slice(0, 2), ["--session", first.binding.sessionFile]);
-			await second.session.dispose();
+			const result = await dispatchPibridgeAgent({ launch: { cwd: "/tmp", runtime: { agent: "worker", runId: "r2" } } as never }, { launchChild: (async () => { launched = true; throw new Error("must not launch"); }) as never });
+			assert.equal(result.action, "reuse");
+			assert.equal(launched, false);
+			assert.equal(result.session.sessionId, "live-1");
+			await result.session.dispose();
 		} finally {
-			await closeAll(servers);
+			await fake.close();
+			delete process.env.PI_BRIDGE_REGISTRY;
 			fs.rmSync(dir, { recursive: true, force: true });
 		}
 	});
 
-	it("reuses the live socket when the bound child is still serving", async () => {
+	it("revives a bound child from its session file when the process is gone", async () => {
 		const dir = fs.mkdtempSync(path.join(os.tmpdir(), "pb-fac-"));
-		const parent = path.join(dir, "parent.jsonl");
-		fs.writeFileSync(parent, "{}\n");
-		const specs: PibridgeLaunchSpec[] = [];
-		const servers: FakeServer[] = [];
+		process.env.PI_BRIDGE_REGISTRY = path.join(dir, "registry.json");
+		const registryFile = process.env.PI_BRIDGE_REGISTRY!;
+		fs.writeFileSync(registryFile, "[]");
+		fs.writeFileSync(path.join(dir, "pibridge-agents.json"), JSON.stringify({ agents: { worker: { sessionFile: "/bound.jsonl", sessionId: "gone", alignPoint: { entryId: "m0" } } } }));
+		const fake = startFakeBridge(path.join(dir, "revived.sock"));
+		await fake.ready;
+		let capturedArgs: string[] = [];
 		try {
-			const first = await dispatchPibridgeAgent({ launch: minimalLaunch(), parentSessionFile: parent }, { launchChild: fakeLauncher(specs, servers) as never });
-			const second = await dispatchPibridgeAgent({ launch: minimalLaunch(), parentSessionFile: parent }, { launchChild: fakeLauncher(specs, servers) as never });
-			assert.equal(second.action, "reuse");
-			assert.equal(specs.length, 1);
-			await second.session.dispose();
-			await first.session.dispose();
+			const launchChild = (async (input: { piArgs?: string[] }) => {
+				capturedArgs = input.piArgs ?? [];
+				const entry = { pid: 33, socketPath: path.join(dir, "revived.sock"), sessionId: "revived-1", sessionFile: "/bound.jsonl" };
+				return {
+					spec: { command: "fake", args: [], steps: [], title: "worker [revived]", kind: "headless" as const },
+					registered: Promise.resolve({ protocol: 2, sessionId: null, sessionFile: null, cwd: "/tmp", startedAt: "", ...entry } as PibridgeRegistryEntry),
+				} as LaunchedPibridgeChild;
+			}) as never;
+			const parent = path.join(dir, "parent.jsonl");
+			fs.writeFileSync(parent, `${JSON.stringify({ type: "session" })}\n`);
+			const result = await dispatchPibridgeAgent({ launch: { cwd: "/tmp", runtime: { agent: "worker", runId: "r3" } } as never, parentSessionFile: parent }, { launchChild });
+			assert.equal(result.action, "revive");
+			assert.deepEqual(capturedArgs.slice(0, 2), ["--session", "/bound.jsonl"]);
+			// A revive keeps its stored align point.
+			assert.deepEqual(result.binding.alignPoint, { entryId: "m0" });
+			await result.session.dispose();
 		} finally {
-			await closeAll(servers);
+			await fake.close();
+			delete process.env.PI_BRIDGE_REGISTRY;
 			fs.rmSync(dir, { recursive: true, force: true });
 		}
 	});

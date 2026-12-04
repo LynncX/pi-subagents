@@ -1,101 +1,68 @@
-import { randomBytes } from "node:crypto";
-
-/**
- * pi-bridge v2 protocol: strict JSONL framing over a local Unix socket.
+/** Client-side codec for the pi-bridge protocol (v2, registry mode).
  *
- * Direction model: the child (a TUI/headless Pi hosting the pi-bridge extension)
- * binds the socket; the parent (pi-subagents) connects. Frames flow both ways:
+ * pi-bridge is transport-only infrastructure: a pi instance self-registers in
+ * `~/.cache/pi-bridge/registry.json` and serves strict JSONL frames on its
+ * socket. Any client speaking this protocol may drive it; pi-subagents is one
+ * such client and owns all parent/child semantics itself.
  *
- *   parent -> child: launch, prompt, steer, follow-up, abort, dispose, inject, query, replay
- *   child  -> parent: ready, configured, accepted, done, event, settled, report
- *
- * Framing rules match pi-bridge v1: LF-terminated JSON records only.
- * Every parent command is answered with `accepted` (command taken) and later
- * `done` (command resolved). Prompt resolves at settled (idle + empty queue).
- * Child events carry a monotonically increasing `seq`; a reconnecting parent
- * sends `replay` with the last seen seq and the child resends newer buffered frames.
+ * Frames (all carry v:2):
+ *   client -> server : {"v":2,"id":"u1","type":"prompt","message":"..."}
+ *   server -> client : {"v":2,"id":"u1","type":"response","success":true,"data":{...}}
+ *                      {"v":2,"seq":0,"type":"hello",...}
+ *                      {"v":2,"seq":7,"type":"event","requestId":"u1","event":{...}}
+ *                      {"v":2,"seq":9,"type":"settled","requestId":"u1",...}
  */
 
 export const PIBRIDGE_PROTOCOL = 2;
 export const PIBRIDGE_MAX_FRAME_BYTES = 1024 * 1024;
-/** Child-side event replay buffer (frames kept for a reconnecting parent). */
-export const PIBRIDGE_REPLAY_BUFFER_FRAMES = 512;
 
-export type PibridgeParentFrameType = "launch" | "prompt" | "steer" | "follow-up" | "abort" | "dispose" | "inject" | "query" | "replay";
-export type PibridgeChildFrameType = "ready" | "configured" | "accepted" | "done" | "event" | "settled" | "report";
-
-export interface PibridgeFrame {
-	v: number;
-	/** Socket-level session identity; present on every frame so a stale client cannot be confused with the live child. */
-	sessionId?: string;
-	/** Monotonically increasing sequence for child->parent frames; absent on parent->child frames. */
-	seq?: number;
-	/** Correlates a child response (`accepted`/`done`/`configured`) to its parent request. */
-	requestId?: string;
-	type: string;
-	[key: string]: unknown;
+/** Encode one request frame as a JSONL line. */
+export function encodePibridgeRequest(request: { id: string; type: string } & Record<string, unknown>): string {
+	return `${JSON.stringify({ v: PIBRIDGE_PROTOCOL, ...request })}\n`;
 }
 
-const SAFE_ID = /^[A-Za-z0-9_-]{8,128}$/u;
-
-export function validatePibridgeSocketId(value: unknown): string {
-	if (typeof value !== "string" || !SAFE_ID.test(value)) throw new Error("pi-bridge session identity is invalid.");
-	return value;
-}
-
-export function newPibridgeRequestId(prefix: string): string {
-	return `${prefix}_${randomBytes(6).toString("hex")}`;
-}
-
-export function encodePibridgeFrame(frame: PibridgeFrame): Buffer {
-	const data = Buffer.from(`${JSON.stringify(frame)}\n`, "utf8");
-	if (data.byteLength > PIBRIDGE_MAX_FRAME_BYTES) throw new Error(`pi-bridge frame exceeds ${PIBRIDGE_MAX_FRAME_BYTES} bytes.`);
-	return data;
-}
-
+/** Strict JSONL frame decoder for the client side (LF framing, 1 MB cap). */
 export class PibridgeFrameDecoder {
-	#buffer = Buffer.alloc(0);
-	push(chunk: Buffer): PibridgeFrame[] {
-		this.#buffer = Buffer.concat([this.#buffer, chunk]);
-		const frames: PibridgeFrame[] = [];
+	#buffer = "";
+
+	push(chunk: Buffer | string): Array<Record<string, unknown>> {
+		this.#buffer += typeof chunk === "string" ? chunk : chunk.toString("utf-8");
+		const frames: Array<Record<string, unknown>> = [];
 		for (;;) {
-			const newline = this.#buffer.indexOf(10);
-			if ((newline < 0 ? this.#buffer.byteLength : newline) >= PIBRIDGE_MAX_FRAME_BYTES) throw new Error(`pi-bridge frame exceeds ${PIBRIDGE_MAX_FRAME_BYTES} bytes.`);
-			if (newline < 0) break;
-			const line = this.#buffer.subarray(0, newline);
-			this.#buffer = this.#buffer.subarray(newline + 1);
-			let value: unknown;
-			try {
-				value = JSON.parse(new TextDecoder("utf-8", { fatal: true }).decode(line)) as unknown;
-			} catch {
-				throw new Error("pi-bridge emitted malformed JSON or UTF-8.");
+			const newline = this.#buffer.indexOf("\n");
+			const head = newline === -1 ? this.#buffer : this.#buffer.slice(0, newline);
+			if (head.length >= PIBRIDGE_MAX_FRAME_BYTES) {
+				// Oversized frame: drop the whole line rather than buffering without bound.
+				this.#buffer = newline === -1 ? "" : this.#buffer.slice(newline + 1);
+				frames.push({ type: "parse_error", reason: "frame exceeds 1MiB" });
+				continue;
 			}
-			if (!value || typeof value !== "object" || Array.isArray(value)) throw new Error("pi-bridge frame must be an object.");
-			const frame = value as PibridgeFrame;
-			if (frame.v !== PIBRIDGE_PROTOCOL || typeof frame.type !== "string") throw new Error("pi-bridge protocol mismatch.");
-			frames.push(frame);
+			if (newline === -1) break;
+			this.#buffer = this.#buffer.slice(newline + 1);
+			const line = head.trim();
+			if (!line) continue;
+			try {
+				const parsed = JSON.parse(line) as Record<string, unknown>;
+				if (parsed.v !== PIBRIDGE_PROTOCOL || typeof parsed.type !== "string") {
+					frames.push({ type: "parse_error", reason: "protocol mismatch" });
+					continue;
+				}
+				frames.push(parsed);
+			} catch {
+				frames.push({ type: "parse_error", reason: "invalid JSON" });
+			}
 		}
 		return frames;
 	}
-	end(): void {
-		if (this.#buffer.byteLength) throw new Error("pi-bridge ended with a partial frame.");
-	}
 }
 
-/** Injected message block: the parent's rendered delta, pre-compacted. The child does not interpret it. */
+let requestCounter = 0;
+export function newPibridgeRequestId(prefix: string): string {
+	requestCounter = (requestCounter + 1) % 0xffff;
+	return `${prefix}_${Date.now().toString(36)}${requestCounter.toString(36)}`;
+}
+
 export interface PibridgeInjectMessage {
 	role: "user" | "assistant";
 	text: string;
-}
-
-export function encodeInjectFrame(requestId: string, messages: readonly PibridgeInjectMessage[], header?: string): Buffer {
-	return encodePibridgeFrame({ v: PIBRIDGE_PROTOCOL, type: "inject", requestId, messages: [...messages], ...(header !== undefined ? { header } : {}) });
-}
-
-/** Report frame sent by the child's communication tool; `target` is the parent alias ("super1"). */
-export interface PibridgeReportFrame extends PibridgeFrame {
-	type: "report";
-	target: string;
-	text: string;
-	requestId: string;
 }

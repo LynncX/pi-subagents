@@ -1,40 +1,39 @@
-import * as fsSync from "node:fs";
 import { dirname } from "node:path";
-import type { ChildSession, ChildSessionFactory, ChildSessionLaunch } from "./child-session.ts";
+import type { ChildSession, ChildSessionLaunch, ChildSessionFactory } from "./child-session.ts";
+import { connectPibridgeSession, PiBridgeSession } from "./pibridge-session.ts";
+import { findPibridgeEntry, launchPibridgeChild } from "./pibridge-host.ts";
 import { loadAgentBindings, upsertAgentBinding, type AgentBinding } from "./pibridge-agents.ts";
-import { readSessionEntries, readSidecarBlocks } from "./pibridge-align.ts";
-import { computeAlignDelta } from "./pibridge-align.ts";
-import { connectPibridgeSession, PiBridgeSession, type PibridgeInjectMessage } from "./pibridge-session.ts";
-import { launchPibridgeChild } from "./pibridge-host.ts";
+import { lastEntryId, withAlignInjection } from "./pibridge-align.ts";
 
 /**
- * Unified launch pipeline for pi-bridge children. Every dispatch is a launch:
- *   fork  (no binding)  — child starts from `--fork <parent session>` and gets a fresh binding
- *   reuse (alive)       — attach to the live socket, no launch frame
- *   revive (bound, gone) — child restarts from `--session <bound file>`; the pane title
- *                          carries `[revived]` so the silent relaunch stays visible
+ * Named subagent dispatch over the generic pi-bridge protocol.
  *
- * The context-align delta is computed here (parent side) and delivered through
- * the transport-neutral `inject` capability; pi-bridge never learns why.
+ * Launch decision for a bound name:
+ *   - no binding            -> fork-launch a new child + write the binding
+ *   - bound, in registry    -> reuse the live process's socket
+ *   - bound, gone           -> revive from the bound session file
+ *
+ * The child is discovered through pi-bridge's own registry (it self-registers);
+ * this module adds only pi-subagents semantics: the named binding table and
+ * parent->child context alignment. Child->parent reporting is out of scope here
+ * — intercom remains the messaging channel.
  */
 
 export interface PibridgeDispatchInput {
 	launch: ChildSessionLaunch;
-	/** Parent's own session file; anchors the binding table and the fork/align source. Undefined: children without a file use an ephemeral table dir. */
 	parentSessionFile?: string;
-	/** Entry ids of this subagent's own reports to exclude from the align delta. */
 	ownReportEntryIds?: ReadonlySet<string>;
-	/** Visible (never silent) notice when alignment degrades. */
 	fallbackNotice?: (message: string) => void;
+}
+
+export interface PibridgeDispatchResult {
+	session: PiBridgeSession;
+	action: "fork" | "reuse" | "revive";
+	binding: AgentBinding;
 }
 
 export function pibridgeSessionDir(parentSessionFile: string | undefined): string {
 	return parentSessionFile ? dirname(parentSessionFile) : process.cwd();
-}
-
-/** Deterministic socket path shared by host and factory. */
-export function pibridgeSocketPathFor(sessionId: string): string {
-	return `/tmp/pi-bridge-${sessionId}.sock`;
 }
 
 export function piArgsFromLaunch(launch: ChildSessionLaunch, source: { forkParent?: string; resumeFile?: string }): string[] {
@@ -49,86 +48,6 @@ export function piArgsFromLaunch(launch: ChildSessionLaunch, source: { forkParen
 	return args;
 }
 
-export interface PibridgeDispatchResult {
-	session: PiBridgeSession;
-	action: "fork" | "reuse" | "revive";
-	binding: AgentBinding;
-}
-
-/**
- * Report sinks: the parent session registers a delivery function for its own
- * session file; reports from its pibridge children route there. The sink owns
- * insertion timing (tool-result boundary / agent settled) via the existing
- * intercom delivery stack. Unregistered parents drop reports with a warning.
- */
-const reportSinks = new Map<string, (report: { from: string; text: string }) => void>();
-
-export function registerPibridgeReportSink(parentSessionFile: string, deliver: (report: { from: string; text: string }) => void): () => void {
-	reportSinks.set(parentSessionFile, deliver);
-	return () => {
-		if (reportSinks.get(parentSessionFile) === deliver) reportSinks.delete(parentSessionFile);
-	};
-}
-
-export function pibridgeReportSink(parentSessionFile: string | undefined): ((report: { from: string; text: string }) => void) | undefined {
-	return parentSessionFile ? reportSinks.get(parentSessionFile) : undefined;
-}
-
-/** True when the parent's compress sidecar is usable for alignment; false triggers a visible re-fork fallback. */
-export function pibridgeAlignAvailable(parentSessionFile: string): boolean {
-	return readSidecarBlocks(parentSessionFile) !== undefined || !fsSync.existsSync(`${parentSessionFile}.acp.json`);
-}
-
-
-/**
- * Wrap a session's prompt so a reused/revived child first receives the parent's
- * compacted context delta, then the task. The binding's align point advances
- * only after a successful injection. Falls back visibly when the sidecar is gone.
- */
-function withAlignInjection(session: PiBridgeSession, input: { parentSessionFile: string; binding: AgentBinding; agentName: string; ownReports?: ReadonlySet<string>; fallbackNotice?: (message: string) => void }): PiBridgeSession {
-	const originalPrompt = session.prompt.bind(session);
-	let aligned = false;
-	session.prompt = async (text: string): Promise<void> => {
-		if (aligned || !input.binding.alignPoint) return originalPrompt(text);
-		aligned = true;
-		if (!pibridgeAlignAvailable(input.parentSessionFile)) {
-			input.fallbackNotice?.(`pi-bridge: billion-context sidecar missing for '${input.agentName}'s parent; alignment degraded to a stale context (re-fork the agent to reset).`);
-			return originalPrompt(text);
-		}
-		const delta = computePibridgeAlign(input.parentSessionFile, input.binding.alignPoint.entryId, input.ownReports);
-		if (delta.ok) {
-			if (delta.messages.length) await session.inject(delta.messages, "align");
-			input.binding.alignPoint = { entryId: delta.newPointEntryId };
-		} else {
-			input.fallbackNotice?.(`pi-bridge: alignment for '${input.agentName}' failed (${delta.reason}); the child keeps its last aligned context.`);
-		}
-		return originalPrompt(text);
-	};
-	return session;
-}
-
-/** Id of the parent session's last message entry; a fresh fork aligns up to here. */
-export function lastEntryId(sessionFile: string): string | undefined {
-	try {
-		const entries = readSessionEntries(sessionFile).filter((entry) => entry.type === "message");
-		return entries.at(-1)?.id;
-	} catch {
-		return undefined;
-	}
-}
-
-/** Probe a bound child's socket without assuming it exists. */
-export async function probePibridgeAlive(binding: AgentBinding, timeoutMs = 500): Promise<boolean> {
-	if (!binding.sessionId) return false;
-	const { waitForPibridgeSocket } = await import("./pibridge-host.ts");
-	try {
-		await waitForPibridgeSocket(pibridgeSocketPathFor(binding.sessionId), timeoutMs, 50, binding.sessionId);
-		return true;
-	} catch {
-		return false;
-	}
-}
-
 export async function dispatchPibridgeAgent(input: PibridgeDispatchInput, dependencies: { launchChild?: typeof launchPibridgeChild } = {}): Promise<PibridgeDispatchResult> {
 	const launch = input.launch;
 	const agentName = launch.runtime.agent ?? `pi-${launch.runtime.runId ?? "child"}`;
@@ -136,45 +55,32 @@ export async function dispatchPibridgeAgent(input: PibridgeDispatchInput, depend
 	const table = loadAgentBindings(sessionDir);
 	const launchChild = dependencies.launchChild ?? launchPibridgeChild;
 
-	// Reuse: a live process already serves the bound session.
+	// Reuse: a live process still serves the bound session (registry is the truth).
 	const bound = table.agents[agentName];
-	if (bound?.sessionId && (await probePibridgeAlive(bound))) {
-		const sessionId: string = bound.sessionId;
-		const session = await connectPibridgeSession({ socketPath: pibridgeSocketPathFor(sessionId), sessionId, session: {}, applyLaunch: false, onReport: pibridgeReportSink(input.parentSessionFile) ? (report) => pibridgeReportSink(input.parentSessionFile)!({ from: agentName, text: report.text }) : undefined });
+	const live = bound ? findPibridgeEntry({ sessionId: bound.sessionId, sessionFile: bound.sessionFile }) : undefined;
+	if (bound && live) {
+		const session = await connectPibridgeSession({ socketPath: live.socketPath, runtime: launch.runtime });
 		const wrapped = input.parentSessionFile && bound.alignPoint ? withAlignInjection(session, { parentSessionFile: input.parentSessionFile, binding: bound, agentName, ownReports: input.ownReportEntryIds, fallbackNotice: input.fallbackNotice }) : session;
 		return { session: wrapped, action: "reuse", binding: bound };
 	}
 
 	// Fork (fresh) or revive (bound but the process is gone; the session file is the agent).
 	const revived = Boolean(bound);
-	const source = revived ? { resumeFile: bound!.sessionFile } : { forkParent: input.parentSessionFile };
+	const source = revived && bound!.sessionFile ? { resumeFile: bound!.sessionFile } : { forkParent: input.parentSessionFile };
 	const launched = await launchChild({ cwd: launch.cwd, agentName, revived, piArgs: piArgsFromLaunch(launch, source) });
-	await launched.ready; // never connect before the child has proven its identity
-	const onReport = pibridgeReportSink(input.parentSessionFile);
-	const session = await connectPibridgeSession({ socketPath: launched.spec.socketPath, sessionId: launched.spec.sessionId, session: {}, applyLaunch: false, onReport: onReport ? (report) => onReport({ from: agentName, text: report.text }) : undefined });
+	const entry = await launched.registered;
+	const session = await connectPibridgeSession({ socketPath: entry.socketPath, runtime: launch.runtime });
 	const binding: AgentBinding = {
-		sessionFile: source.resumeFile ?? source.forkParent ?? "",
-		sessionId: launched.spec.sessionId,
+		sessionFile: entry.sessionFile ?? source.resumeFile ?? source.forkParent ?? "",
+		sessionId: entry.sessionId ?? String(entry.pid),
 		// A fork is born fully aligned with the parent's current end; a revive keeps its stored point.
-		alignPoint: revived ? bound!.alignPoint : input.parentSessionFile && lastEntryId(input.parentSessionFile) ? { entryId: lastEntryId(input.parentSessionFile)! } : undefined,
+		alignPoint: revived && bound!.alignPoint ? bound!.alignPoint : input.parentSessionFile && lastEntryId(input.parentSessionFile) ? { entryId: lastEntryId(input.parentSessionFile)! } : undefined,
 	};
 	upsertAgentBinding(sessionDir, agentName, binding);
 	const wrapped = input.parentSessionFile && binding.alignPoint && revived ? withAlignInjection(session, { parentSessionFile: input.parentSessionFile, binding, agentName, ownReports: input.ownReportEntryIds, fallbackNotice: input.fallbackNotice }) : session;
 	return { session: wrapped, action: revived ? "revive" : "fork", binding };
 }
 
-/**
- * Compute the align delta for a bound agent. Degrades to a full re-fork signal
- * (alignUnavailable) when the sidecar is missing or the point cannot be honored.
- */
-export function computePibridgeAlign(parentSessionFile: string, alignPointEntryId: string, ownReportEntryIds?: ReadonlySet<string>): { ok: true; messages: PibridgeInjectMessage[]; newPointEntryId: string } | { ok: false; reason: string } {
-	try {
-		const delta = computeAlignDelta(parentSessionFile, { entryId: alignPointEntryId }, { excludeEntryIds: ownReportEntryIds });
-		return { ok: true, messages: delta.messages, newPointEntryId: delta.newPoint.entryId };
-	} catch (error) {
-		return { ok: false, reason: error instanceof Error ? error.message : String(error) };
-	}
-}
 
 /** ChildSessionFactory over the pibridge pipeline; wired for `machine: "pibridge"` launches. */
 export function createPibridgeChildSessionFactory(): ChildSessionFactory {
@@ -183,18 +89,14 @@ export function createPibridgeChildSessionFactory(): ChildSessionFactory {
 		async create(launch: ChildSessionLaunch): Promise<ChildSession> {
 			const result = await dispatchPibridgeAgent({ launch, parentSessionFile: launch.parentSessionFile });
 			sessions.add(result.session);
-			result.session.subscribe(() => {});
 			return result.session;
 		},
 		async dispose(): Promise<void> {
-			await Promise.allSettled([...sessions].map((session) => session.dispose()));
+			// A pibridge child's lifetime is its session's, not this connection's: detach, do not kill.
 			sessions.clear();
 		},
 		async disposeForParent(): Promise<void> {
-			await Promise.allSettled([...sessions].map((session) => session.dispose()));
 			sessions.clear();
 		},
 	};
 }
-
-// Re-exported for the extension surface that renders child events.

@@ -2425,7 +2425,6 @@ export interface SubagentState {
 	missionStoreConfig?: MissionStoreConfig;
 	parentSessionFile?: string | null;
 	/** Unregister for this session's pi-bridge child report sink; cleared on runtime cleanup. */
-	pibridgeReportUnregister?: () => void;
 	/** Extension-owned roots trusted for child session transcript reads. */
 	trustedSessionRoots?: string[];
 	/** Pi sessions base that caps exact runtime-recorded session file trust. */

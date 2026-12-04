@@ -4,186 +4,88 @@ import * as net from "node:net";
 import * as os from "node:os";
 import * as path from "node:path";
 import { describe, it } from "node:test";
-import { encodePibridgeFrame, PIBRIDGE_PROTOCOL, PibridgeFrameDecoder } from "../../src/runs/shared/pibridge-protocol.ts";
-import { connectPibridgeSession, PiBridgeSession, PibridgeChannel } from "../../src/runs/shared/pibridge-session.ts";
+import { PibridgeFrameDecoder, encodePibridgeRequest, newPibridgeRequestId } from "../../src/runs/shared/pibridge-protocol.ts";
+import { connectPibridgeSession } from "../../src/runs/shared/pibridge-session.ts";
 
-type Reply = (frame: Record<string, unknown>) => void;
-
-/** Minimal child-side fake: a Unix socket server speaking the pi-bridge v2 frames a real pi-bridge extension will speak. */
-async function withFakeChild<T>(behavior: (frame: Record<string, unknown>, reply: Reply, child: { seq: number }, sessionId: string) => void, action: (socketPath: string, sessionId: string, child: { seq: number }) => Promise<T>): Promise<T> {
-	const dir = fs.mkdtempSync(path.join(os.tmpdir(), "pibridge-"));
-	const socketPath = path.join(dir, "child.sock");
-	const sessionId = `sid${Math.random().toString(36).slice(2, 10)}xxxx`;
-	const child = { seq: 0 };
-	const connections: net.Socket[] = [];
+/** Minimal fake pi-bridge server on a unix socket: hello, request/response, settled fan-out. */
+function startFakeBridge(socketPath: string) {
+	let nextSeq = 0;
+	let activeRequestId: string | undefined;
+	const sockets = new Set<net.Socket>();
 	const server = net.createServer((conn) => {
-		connections.push(conn);
-		conn.on("error", () => {});
-		conn.write(encodePibridgeFrame({ v: PIBRIDGE_PROTOCOL, sessionId, type: "ready", pid: process.pid, model: "test/model" }));
-		const decoder = new PibridgeFrameDecoder();
+		sockets.add(conn);
+		conn.write(`${JSON.stringify({ v: 2, seq: ++nextSeq, type: "hello", sessionId: "sess-1", pid: 7, model: "prov/model", sessionFile: "/s.jsonl" })}\n`);
+		let buffer = "";
 		conn.on("data", (chunk: Buffer) => {
-			for (const frame of decoder.push(chunk)) {
-				try {
-					behavior(frame as Record<string, unknown>, (reply) => conn.write(encodePibridgeFrame({ ...reply, sessionId })), child, sessionId);
-				} catch (error) {
-					conn.write(encodePibridgeFrame({ v: PIBRIDGE_PROTOCOL, sessionId, type: "done", requestId: (frame as Record<string, unknown>).requestId, ok: false, error: String(error) }));
+			buffer += chunk.toString("utf8");
+			for (;;) {
+				const newline = buffer.indexOf("\n");
+				if (newline === -1) return;
+				const line = buffer.slice(0, newline);
+				buffer = buffer.slice(newline + 1);
+				if (!line.trim()) continue;
+				const req = JSON.parse(line) as { id: string; type: string; message?: string };
+				if (req.type === "prompt") {
+					activeRequestId = req.id;
+					conn.write(`${JSON.stringify({ v: 2, id: req.id, type: "response", success: true, data: { disposition: "started", requestId: req.id } })}\n`);
+				} else if (req.type === "unknown-cmd") {
+					conn.write(`${JSON.stringify({ v: 2, id: req.id, type: "response", success: false, error: "unknown command" })}\n`);
+				} else {
+					conn.write(`${JSON.stringify({ v: 2, id: req.id, type: "response", success: true, data: { head: nextSeq } })}\n`);
 				}
 			}
 		});
 	});
-	await new Promise<void>((resolve, reject) => { server.once("error", reject); server.listen(socketPath, resolve); });
-	try {
-		return await action(socketPath, sessionId, child);
-	} finally {
-		for (const conn of connections) conn.destroy();
-		await new Promise<void>((resolve) => server.close(() => resolve()));
-		fs.rmSync(dir, { recursive: true, force: true });
-	}
-}
-
-function respond(sessionId: string, frame: Record<string, unknown>, type: string, extra: Record<string, unknown> = {}): Record<string, unknown> {
-	return { v: PIBRIDGE_PROTOCOL, sessionId, type, requestId: frame.requestId, ...extra };
+	return {
+		ready: new Promise<void>((resolve) => server.listen(socketPath, () => resolve())),
+		/** Emulate the child finishing the run started by the latest prompt. */
+		settle() {
+			for (const conn of sockets) conn.write(`${JSON.stringify({ v: 2, seq: ++nextSeq, type: "settled", requestId: activeRequestId, idle: true, finalAssistant: { role: "assistant", content: [{ type: "text", text: "PONG" }] } })}\n`);
+		},
+		close: () => new Promise<void>((resolve) => {
+			for (const conn of sockets) conn.destroy();
+			server.close(() => resolve());
+		}),
+	};
 }
 
 describe("pibridge-protocol", () => {
-	it("round-trips frames across chunk boundaries", () => {
+	it("decodes frames across chunk boundaries and flags junk", () => {
 		const decoder = new PibridgeFrameDecoder();
-		const bytes = Buffer.concat([
-			encodePibridgeFrame({ v: PIBRIDGE_PROTOCOL, sessionId: "abcd1234", type: "ready" }),
-			encodePibridgeFrame({ v: PIBRIDGE_PROTOCOL, sessionId: "abcd1234", type: "event", seq: 1, event: { type: "message_end" } }),
-		]);
-		assert.equal(decoder.push(bytes.subarray(0, 5)).length, 0);
-		assert.equal(decoder.push(bytes.subarray(5)).length, 2);
-		assert.doesNotThrow(() => decoder.end());
+		const good = JSON.stringify({ v: 2, type: "hello", seq: 0 });
+		const frames = [...decoder.push(Buffer.from(good.slice(0, 5))), ...decoder.push(Buffer.from(`${good.slice(5)}\nnot json\n`))];
+		assert.equal(frames[0]!.type, "hello");
+		assert.equal(frames[1]!.type, "parse_error");
 	});
 
-	it("rejects wrong protocol versions", () => {
-		const decoder = new PibridgeFrameDecoder();
-		assert.throws(() => decoder.push(Buffer.from(`${JSON.stringify({ v: 1, type: "ready" })}\n`)), /protocol mismatch/);
-	});
-
-	it("rejects oversized frames", () => {
-		const decoder = new PibridgeFrameDecoder();
-		assert.throws(() => decoder.push(Buffer.alloc(1024 * 1024 + 1, 0x61)), /exceeds/);
+	it("encodes requests with the protocol version", () => {
+		assert.deepEqual(JSON.parse(encodePibridgeRequest({ id: "u1", type: "prompt", message: "hi" })), { v: 2, id: "u1", type: "prompt", message: "hi" });
+		assert.match(newPibridgeRequestId("run"), /^run_/);
 	});
 });
 
-describe("PibridgeChannel", () => {
-	it("resolves a command only after accepted then done", async () => {
-		await withFakeChild((frame, reply, child, sessionId) => {
-			if (frame.type === "abort") {
-				reply(respond(sessionId, frame, "accepted"));
-				setTimeout(() => reply(respond(sessionId, frame, "done", { ok: true })), 10);
-				child.seq++;
-			}
-		}, async (socketPath, sessionId) => {
-			const channel = new PibridgeChannel(socketPath, sessionId);
-			try {
-				const done = await channel.command("abort", "req_abrt1", {});
-				assert.equal(done.type, "done");
-				assert.equal(done.ok, true);
-			} finally {
-				channel.close();
-			}
-		});
-	});
-
-	it("fails waiters when the connection drops", async () => {
-		await withFakeChild(() => {}, async (socketPath, sessionId) => {
-			const channel = new PibridgeChannel(socketPath, sessionId);
-			const pending = channel.command("steer", "req_ster1", { text: "hi" });
-			channel.fail(new Error("pi-bridge connection was lost; task state is unknown."));
-			await assert.rejects(pending, /lost/);
-			channel.close();
-		});
-	});
-});
-
-describe("PiBridgeSession", () => {
-	it("runs the full lifecycle: launch, prompt, events, settled, inject, dispose", async () => {
-		await withFakeChild((frame, reply, child, sessionId) => {
-			switch (frame.type) {
-				case "launch": {
-					reply(respond(sessionId, frame, "accepted"));
-					setTimeout(() => reply(respond(sessionId, frame, "done", { ackTools: ["bash"] })), 5);
-					break;
-				}
-				case "prompt": {
-					assert.equal(frame.text, "do the thing");
-					reply(respond(sessionId, frame, "accepted"));
-					setTimeout(() => {
-						reply({ v: PIBRIDGE_PROTOCOL, sessionId, type: "event", seq: ++child.seq, event: { type: "message_end", message: { role: "assistant", content: "working" } } });
-						reply(respond(sessionId, frame, "settled", { seq: ++child.seq, idle: true, pending: false }));
-					}, 10);
-					break;
-				}
-				case "inject": {
-					assert.deepEqual(frame.messages, [{ role: "user", text: "⧈ align: context delta" }]);
-					assert.equal(frame.header, "align");
-					reply(respond(sessionId, frame, "accepted"));
-					setTimeout(() => reply(respond(sessionId, frame, "done", { ok: true })), 5);
-					break;
-				}
-				case "dispose": {
-					reply(respond(sessionId, frame, "accepted"));
-					setTimeout(() => reply(respond(sessionId, frame, "done", { ok: true })), 5);
-					break;
-				}
-			}
-		}, async (socketPath, sessionId) => {
-			const session = await connectPibridgeSession({ socketPath, sessionId, session: { model: "test/model" }, agent: { name: "worker" } });
-			const received: string[] = [];
-			session.subscribe((event) => received.push(event.type));
-			try {
-				await session.prompt("do the thing");
-				assert.ok(received.includes("message_end"));
-				assert.ok(received.includes("agent_settled"));
-				assert.equal(session.messages.length, 1);
-				assert.equal(session.modelId, "test/model");
-				await session.inject([{ role: "user", text: "⧈ align: context delta" }], "align");
-				await session.dispose();
-			} finally {
-				session.dispose();
-			}
-		});
-	});
-
-	it("surfaces report frames to the onReport callback and acks them", async () => {
-		await withFakeChild((frame, reply, child, sessionId) => {
-			if (frame.type === "armed") {
-				setTimeout(() => reply({ v: PIBRIDGE_PROTOCOL, sessionId, type: "report", requestId: frame.requestId, seq: ++child.seq, target: "super1", text: "done with task" }), 10);
-			}
-		}, async (socketPath, sessionId) => {
-			const reports: { target: string; text: string }[] = [];
-			const channel = new PibridgeChannel(socketPath, sessionId);
-			const session = new PiBridgeSession(channel, { runtime: {}, onReport: (report) => reports.push({ target: report.target, text: report.text }) });
-			channel.send({ v: PIBRIDGE_PROTOCOL, sessionId, type: "armed", requestId: "req_arm1" });
-			await new Promise((resolve) => setTimeout(resolve, 50));
-			try {
-				assert.deepEqual(reports, [{ target: "super1", text: "done with task" }]);
-			} finally {
-				session.dispose();
-			}
-		});
-	});
-
-	it("rejects prompt when the child settles with a non-empty queue", async () => {
-		await withFakeChild((frame, reply, child, sessionId) => {
-			if (frame.type === "prompt") {
-				reply(respond(sessionId, frame, "accepted"));
-				setTimeout(() => reply(respond(sessionId, frame, "settled", { seq: ++child.seq, idle: true, pending: true })), 5);
-			}
-			if (frame.type === "dispose") {
-				reply(respond(sessionId, frame, "accepted"));
-				setTimeout(() => reply(respond(sessionId, frame, "done", { ok: true })), 5);
-			}
-		}, async (socketPath, sessionId) => {
-			const session = await connectPibridgeSession({ socketPath, sessionId, session: {}, applyLaunch: false });
-			try {
-				await assert.rejects(session.prompt("x"), /empty queue/);
-			} finally {
-				await session.dispose();
-			}
-		});
+describe("pibridge-session", () => {
+	it("handshakes, resolves prompt on settled, collects messages, and detaches on dispose", async () => {
+		const dir = fs.mkdtempSync(path.join(os.tmpdir(), "pb-sess-"));
+		const socketPath = path.join(dir, "bridge.sock");
+		const fake = startFakeBridge(socketPath);
+		try {
+			await fake.ready;
+			const session = await connectPibridgeSession({ socketPath, runtime: { agent: "worker" } as never });
+			assert.equal(session.sessionId, "sess-1");
+			assert.equal(session.modelId, "prov/model");
+			const events: string[] = [];
+			session.subscribe((event) => events.push(event.type));
+			const prompt = session.prompt("hi");
+			// The settled frame arrives on a later tick, after the prompt response.
+			setTimeout(() => fake.settle(), 30);
+			await prompt;
+			assert.deepEqual(events, ["settled"]);
+			assert.equal((session.messages.at(-1) as { content: Array<{ text?: string }> }).content[0]!.text, "PONG");
+			await session.dispose();
+		} finally {
+			await fake.close();
+			fs.rmSync(dir, { recursive: true, force: true });
+		}
 	});
 });
