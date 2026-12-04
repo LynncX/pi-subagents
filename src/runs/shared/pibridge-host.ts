@@ -189,7 +189,7 @@ export interface LaunchedPibridgeChild {
 }
 
 /** Spawn the child per the selected transport and wait for socket readiness. */
-export async function launchPibridgeChild(input: { cwd: string; agentName: string; revived?: boolean; piArgs?: string[]; headlessNotice?: (message: string) => void; spawnOverride?: (spec: PibridgeLaunchSpec) => void; probes?: Parameters<typeof selectPibridgeTransport>[0] }): Promise<LaunchedPibridgeChild> {
+export async function launchPibridgeChild(input: { cwd: string; agentName: string; revived?: boolean; piArgs?: string[]; headlessNotice?: (message: string) => void; spawnOverride?: (spec: PibridgeLaunchSpec) => Promise<void> | void; probes?: Parameters<typeof selectPibridgeTransport>[0] }): Promise<LaunchedPibridgeChild> {
 	const kind = await selectPibridgeTransport(input.probes);
 	const spec = buildPibridgeLaunchSpec({ kind, cwd: input.cwd, agentName: input.agentName, revived: input.revived, ...(input.piArgs ? { piArgs: input.piArgs } : {}) });
 	if (kind === "headless") input.headlessNotice?.("pi-bridge: no herdr/tmux available; the child agent runs headless and is invisible to you. Agent collaboration is unaffected.");
@@ -213,7 +213,10 @@ export async function launchPibridgeChild(input: { cwd: string; agentName: strin
 		}
 	});
 	await runSteps(spec);
-	return { spec, ready: waitForPibridgeSocket(spec.socketPath, 20_000, 100, spec.sessionId), ...(kind === "headless" ? { transportNotice: "child runs headless (no herdr/tmux); invisible to the user" } : {}) };
+	// Await readiness here: callers connect immediately after this returns, and a
+	// cold pi start (many extensions) can take far longer than a probe interval.
+	const ready = waitForPibridgeSocket(spec.socketPath, 120_000, 250, spec.sessionId);
+	return { spec, ready, ...(kind === "headless" ? { transportNotice: "child runs headless (no herdr/tmux); invisible to the user" } : {}) };
 }
 
 /** Extract `result.root_pane.pane_id` from a `herdr tab create` JSON reply. */

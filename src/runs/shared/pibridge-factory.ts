@@ -149,6 +149,7 @@ export async function dispatchPibridgeAgent(input: PibridgeDispatchInput, depend
 	const revived = Boolean(bound);
 	const source = revived ? { resumeFile: bound!.sessionFile } : { forkParent: input.parentSessionFile };
 	const launched = await launchChild({ cwd: launch.cwd, agentName, revived, piArgs: piArgsFromLaunch(launch, source) });
+	await launched.ready; // never connect before the child has proven its identity
 	const onReport = pibridgeReportSink(input.parentSessionFile);
 	const session = await connectPibridgeSession({ socketPath: launched.spec.socketPath, sessionId: launched.spec.sessionId, session: {}, applyLaunch: false, onReport: onReport ? (report) => onReport({ from: agentName, text: report.text }) : undefined });
 	const binding: AgentBinding = {
