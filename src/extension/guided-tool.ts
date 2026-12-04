@@ -57,13 +57,14 @@ function agentSummary(description: string | undefined): string {
 }
 
 const LAUNCH_GUIDE = `Launch: subagent({agent, task, ...})
-- task: goal, constraints, what to change/return, done-when; the child inherits this conversation (fork default), so don't repeat context it has
+- task: goal, constraints, changes, done-when; the child inherits this conversation (fork default), so don't repeat context it has
 - cwd: working directory (default: yours)
-- context: "fork" (default) or "fresh" (cold start: self-contained task)
+- context: "fork" (default) or "fresh" (self-contained task)
+- machine: via subagents.defaultMachine ("pibridge")
 - model: "provider/id", optional thinking suffix :low|medium|high|xhigh
 - output: file for the child's report, or false
 - label: 2-4 words for run lists
-- worktree: true isolates it in a git worktree (needs a clean checkout)
+- worktree: true runs it in a git worktree (clean checkout)
 - timeoutMs: hard deadline in ms; with none (call/agent/config) a check-in wakes you every 30 min (no UI: 30-min stop)
 
 Parallel: subagent({workflow:"parallel", args:{tasks:[{agent, task, cwd?, model?, label?}]}, worktree?})
@@ -87,7 +88,7 @@ const MANAGE_GUIDE = `Manage (id from the launch reply, or a prefix):
 - unsure? {action:"guide", topic:"<action, family or subject, e.g. workflows>"}; a wrong guess lists topics
 - fields arrive blank? put them all in args: subagent({args:{agent, task, …}})`;
 
-const GUIDE_LAUNCH_ROW_SKIPS = new Set(["task", "label"]);
+const GUIDE_LAUNCH_ROW_SKIPS = new Set(["task", "label", "machine"]);
 const GUIDE_LAUNCH_ROW = [
 	LAUNCH_GUIDE.split("\n")[0]!.replace(/^Launch: /, "").replace("...", "…"),
 	...[...LAUNCH_GUIDE.matchAll(/^- (\w+):/gm)].map((match) => match[1]!).filter((field) => !GUIDE_LAUNCH_ROW_SKIPS.has(field)),

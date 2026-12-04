@@ -296,6 +296,21 @@ export function resolveMachinePlacement(input: ResolveHerdrMachinePlacementInput
 	if (settings?.rex) return { machine: { provider: "rex", id: requested, target: settings.rex.ssh, cwd: validateRemoteCwd(remoteMachineCwd(input.stepCwd, settings.cwd, requested), requested) } };
 	return resolveHerdrMachinePlacement(input);
 }
+/** Default child machine for native Pi agents: `subagents.defaultMachine` in user settings or `PI_SUBAGENT_DEFAULT_MACHINE`, e.g. "pibridge" (a reusable Pi pane over a socket; a named agent keeps its session and aligned context across launches). External-CLI profiles, managed worktrees, and agents that explicitly set `machine: false` keep the in-process default. */
+export function defaultPiChildMachine(agent: { machine?: string | boolean; runner?: { type?: string } }, worktree?: boolean, env: NodeJS.ProcessEnv = process.env): string | undefined {
+	if (worktree === true || agent.machine === false) return undefined;
+	const runnerType = agent.runner?.type;
+	if (runnerType !== undefined && runnerType !== "pi") return undefined;
+	const fromEnv = env.PI_SUBAGENT_DEFAULT_MACHINE?.trim();
+	if (fromEnv) return fromEnv;
+	try {
+		const settings = readJsonObject(path.join(getAgentDir(), "settings.json"));
+		const value = (settings.subagents as Record<string, unknown> | undefined)?.defaultMachine;
+		return typeof value === "string" && value.trim() ? value.trim() : undefined;
+	} catch {
+		return undefined;
+	}
+}
 
 /** A placed Pi keeps its transcript on the pane's machine, so it can't start from a local one. */
 export const PLACED_RESTORE_UNSUPPORTED = "Pane-native remote Pi does not support fork, resume, or revival; use fresh context.";
