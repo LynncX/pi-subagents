@@ -56,12 +56,22 @@ export function readPibridgeRegistry(): PibridgeRegistryEntry[] {
 	}
 }
 
-/** Find the live registry entry for a bound child (session file is the identity). */
+function processAlive(pid: number): boolean {
+	try {
+		process.kill(pid, 0);
+		return true;
+	} catch (error) {
+		return (error as NodeJS.ErrnoException).code === "EPERM";
+	}
+}
+
+/** Find the live registry entry for a bound child (session file is the identity).
+ *  The registry can hold stale rows after SIGKILL, so entries are liveness-probed. */
 export function findPibridgeEntry(bound: { sessionId?: string; sessionFile?: string }): PibridgeRegistryEntry | undefined {
 	const entries = readPibridgeRegistry();
 	return (
-		entries.find((entry) => bound.sessionFile && entry.sessionFile === bound.sessionFile) ??
-		entries.find((entry) => bound.sessionId && entry.sessionId === bound.sessionId)
+		entries.find((entry) => bound.sessionFile && entry.sessionFile === bound.sessionFile && processAlive(entry.pid)) ??
+		entries.find((entry) => bound.sessionId && entry.sessionId === bound.sessionId && processAlive(entry.pid))
 	);
 }
 
@@ -109,32 +119,39 @@ export async function selectPibridgeTransport(probes: { herdrCli?: () => Promise
 
 export function buildPibridgeLaunchSpec(input: { kind: PibridgeTransportKind; cwd: string; agentName: string; revived?: boolean; piArgs?: string[] }): PibridgeLaunchSpec {
 	const title = `${input.agentName}${input.revived ? " [revived]" : ""}`;
-	const pi = ["pi", ...(input.piArgs ?? [])];
-	switch (input.kind) {
-		case "herdr-pane":
-		case "herdr-cli":
-			return {
-				kind: input.kind,
-				command: "herdr",
-				args: ["tab", "create", "--cwd", input.cwd, "--label", title],
-				steps: [
-					{ command: "herdr", args: ["tab", "create", "--cwd", input.cwd, "--label", title], paneIdFromJson: true },
-					{ command: "herdr", args: ["pane", "run", "{paneId}", ...pi] },
-				],
-				title,
-			};
-		case "tmux":
-			return {
-				kind: input.kind,
-				command: "tmux",
-				args: ["new-window", "-d", "-c", input.cwd, "-n", title, "--", ...pi],
-				steps: [{ command: "tmux", args: ["new-window", "-d", "-c", input.cwd, "-n", title, "--", ...pi] }],
-				title,
-			};
-		case "headless":
-			// No TTY: rpc mode keeps the session alive and still fires session_start.
-			return { kind: input.kind, command: pi[0]!, args: [...pi.slice(1), "--mode", "rpc"], steps: [{ command: pi[0]!, args: [...pi.slice(1), "--mode", "rpc"] }], title };
+	// herdr pane run joins argv with spaces and types the line into the pane shell, so every
+	// token must be shell-quoted: flags like --session would otherwise be eaten by herdr's
+	// own parser, and tokens with spaces would split. tmux/headless pass argv directly.
+	const piArgs = input.piArgs ?? [];
+	const herdrPi = ["pi", ...piArgs].map(shellQuote);
+	const pi = ["pi", ...piArgs];
+	if (input.kind === "herdr-pane" || input.kind === "herdr-cli") {
+		return {
+			kind: input.kind,
+			command: "herdr",
+			args: ["tab", "create", "--cwd", input.cwd, "--label", title],
+			steps: [
+				{ command: "herdr", args: ["tab", "create", "--cwd", input.cwd, "--label", title], paneIdFromJson: true },
+				{ command: "herdr", args: ["pane", "run", "{paneId}", ...herdrPi] },
+			],
+			title,
+		};
 	}
+	if (input.kind === "tmux") {
+		return {
+			kind: input.kind,
+			command: "tmux",
+			args: ["new-window", "-d", "-c", input.cwd, "-n", title, "--", ...pi],
+			steps: [{ command: "tmux", args: ["new-window", "-d", "-c", input.cwd, "-n", title, "--", ...pi] }],
+			title,
+		};
+	}
+	// No TTY: rpc mode keeps the session alive and still fires session_start.
+	return { kind: input.kind, command: pi[0]!, args: [...pi.slice(1), "--mode", "rpc"], steps: [{ command: pi[0]!, args: [...pi.slice(1), "--mode", "rpc"] }], title };
+}
+
+function shellQuote(token: string): string {
+	return /^-|[^A-Za-z0-9_/:.,+=@]/.test(token) ? `'${token.replaceAll("'", `'\\''`)}'` : token;
 }
 
 /** Extract `result.root_pane.pane_id` from a `herdr tab create` JSON reply. */
@@ -175,7 +192,7 @@ export async function launchPibridgeChild(input: { cwd: string; agentName: strin
 					out += chunk.toString("utf-8");
 				});
 				proc.once("error", reject);
-				proc.once("close", (code) => code === 0 ? resolve(out) : reject(new Error(`${step.command} ${step.args[0]} exited with ${code}.`)));
+				proc.once("close", (code) => code === 0 ? resolve(out) : reject(new Error(`${step.command} ${step.args.join(" ")} exited with ${code}.`)));
 			});
 			proc.unref();
 			if (step.paneIdFromJson) paneId = parseHerdrPaneId(stdout);

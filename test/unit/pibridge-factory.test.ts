@@ -74,11 +74,13 @@ describe("pibridge-factory dispatch", () => {
 		const socketPath = path.join(dir, "live.sock");
 		const fake = startFakeBridge(socketPath);
 		await fake.ready;
-		fs.writeFileSync(registryFile, JSON.stringify([{ pid: 22, socketPath, protocol: 2, sessionId: "live-1", sessionFile: "/bound.jsonl", cwd: "/tmp", startedAt: "" }]));
+		fs.writeFileSync(registryFile, JSON.stringify([{ pid: process.pid, socketPath, protocol: 2, sessionId: "live-1", sessionFile: "/bound.jsonl", cwd: "/tmp", startedAt: "" }]));
 		fs.writeFileSync(path.join(dir, "pibridge-agents.json"), JSON.stringify({ agents: { worker: { sessionFile: "/bound.jsonl", sessionId: "live-1" } } }));
+		const parent = path.join(dir, "parent.jsonl");
+		fs.writeFileSync(parent, "");
 		let launched = false;
 		try {
-			const result = await dispatchPibridgeAgent({ launch: { cwd: "/tmp", runtime: { agent: "worker", runId: "r2" } } as never }, { launchChild: (async () => { launched = true; throw new Error("must not launch"); }) as never });
+			const result = await dispatchPibridgeAgent({ launch: { cwd: "/tmp", runtime: { agent: "worker", runId: "r2" } } as never, parentSessionFile: parent }, { launchChild: (async () => { launched = true; throw new Error("must not launch"); }) as never });
 			assert.equal(result.action, "reuse");
 			assert.equal(launched, false);
 			assert.equal(result.session.sessionId, "live-1");

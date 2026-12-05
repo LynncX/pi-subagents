@@ -17,7 +17,8 @@ describe("pibridge-host", () => {
 		const herdr = buildPibridgeLaunchSpec({ kind: "herdr-pane", cwd: "/tmp", agentName: "worker", revived: true, piArgs: ["--fork", "/p.jsonl"] });
 		assert.equal(herdr.title, "worker [revived]");
 		assert.equal(herdr.steps[0]!.paneIdFromJson, true);
-		assert.deepEqual(herdr.steps[1]!.args, ["pane", "run", "{paneId}", "pi", "--fork", "/p.jsonl"]);
+		// herdr steps are shell-quoted so herdr's own parser never eats pi flags.
+		assert.deepEqual(herdr.steps[1]!.args, ["pane", "run", "{paneId}", "pi", "'--fork'", "/p.jsonl"]);
 		const tmux = buildPibridgeLaunchSpec({ kind: "tmux", cwd: "/tmp", agentName: "worker" });
 		assert.equal(tmux.steps[0]!.args.includes("-c"), true);
 		const headless = buildPibridgeLaunchSpec({ kind: "headless", cwd: "/tmp", agentName: "worker" });
@@ -34,15 +35,19 @@ describe("pibridge-host", () => {
 		const dir = fs.mkdtempSync(path.join(os.tmpdir(), "pb-reg-"));
 		const registryFile = path.join(dir, "registry.json");
 		process.env.PI_BRIDGE_REGISTRY = registryFile;
-		const entry: PibridgeRegistryEntry = { pid: 424242, socketPath: path.join(dir, "424242.sock"), protocol: 2, sessionId: "native-1", sessionFile: "/sessions/child.jsonl", cwd: "/tmp", startedAt: new Date().toISOString() };
+		const entry: PibridgeRegistryEntry = { pid: process.pid, socketPath: path.join(dir, "424242.sock"), protocol: 2, sessionId: "native-1", sessionFile: "/sessions/child.jsonl", cwd: "/tmp", startedAt: new Date().toISOString() };
 		try {
 			assert.deepEqual(readPibridgeRegistry(), []);
 			fs.writeFileSync(registryFile, JSON.stringify([entry]));
 			assert.deepEqual(findPibridgeEntry({ sessionFile: entry.sessionFile }), entry);
 			assert.equal(findPibridgeEntry({ sessionFile: "/none.jsonl" }), undefined);
+			// A dead pid must not count as a live reuse target (stale registry rows).
+			const dead = { ...entry, pid: 424242, sessionId: "dead-1", sessionFile: "/sessions/dead.jsonl" };
+			fs.writeFileSync(registryFile, JSON.stringify([entry, dead]));
+			assert.equal(findPibridgeEntry({ sessionFile: dead.sessionFile }), undefined);
 			const seen = await waitForPibridgeRegistration(new Set([1, 2, 3]), 2_000, 50, "/tmp");
 			assert.equal(seen.pid, entry.pid);
-			await assert.rejects(waitForPibridgeRegistration(new Set([entry.pid]), 200, 50), /did not register/);
+			await assert.rejects(waitForPibridgeRegistration(new Set([entry.pid, dead.pid]), 200, 50), /did not register/);
 		} finally {
 			delete process.env.PI_BRIDGE_REGISTRY;
 			fs.rmSync(dir, { recursive: true, force: true });
