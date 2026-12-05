@@ -1,4 +1,5 @@
 import * as fs from "node:fs";
+import { CHILD_SUBAGENT_BOUNDARY_INSTRUCTIONS } from "./subagent-prompt-runtime.ts";
 import type { PiBridgeSession } from "./pibridge-session.ts";
 import type { PibridgeInjectMessage } from "./pibridge-protocol.ts";
 import type { AgentBinding } from "./pibridge-agents.ts";
@@ -170,4 +171,34 @@ export function lastEntryId(sessionFile: string): string | undefined {
 	} catch {
 		return undefined;
 	}
+}
+
+/**
+ * Identity boundary for pibridge children. The in-child prompt runtime that
+ * normally appends the subagent boundary is not hosted in a bare `pi` child,
+ * so the parent folds it into the child's first own task message instead —
+ * the same cache-friendly placement projectForkRequest uses for forks.
+ * Append-only: the forked history stays byte-identical for the prompt cache.
+ */
+export function withSubagentIdentity(session: PiBridgeSession, agentName: string): PiBridgeSession {
+	const originalPrompt = session.prompt.bind(session);
+	let first = true;
+	session.prompt = async (text: string): Promise<void> => {
+		if (!first) return originalPrompt(text);
+		first = false;
+		return originalPrompt(subagentBoundaryMessage(agentName, text));
+	};
+	return session;
+}
+
+export function subagentBoundaryMessage(agentName: string, task: string): string {
+	return [
+		`<subagent_boundary agent=${JSON.stringify(agentName)}>`,
+		`You are subagent "${agentName}", dispatched by the user's main session. The conversation above is your PARENT session's transcript, inherited so you share its context — it is not your own history, and you are not the main agent.`,
+		CHILD_SUBAGENT_BOUNDARY_INSTRUCTIONS,
+		"Execute only the task in the message below and report back to the main session.",
+		"</subagent_boundary>",
+		"",
+		task,
+	].join("\n");
 }

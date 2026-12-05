@@ -3,7 +3,7 @@ import type { ChildSession, ChildSessionLaunch, ChildSessionFactory } from "./ch
 import { connectPibridgeSession, PiBridgeSession } from "./pibridge-session.ts";
 import { findPibridgeEntry, launchPibridgeChild } from "./pibridge-host.ts";
 import { loadAgentBindings, upsertAgentBinding, type AgentBinding } from "./pibridge-agents.ts";
-import { lastEntryId, withAlignInjection } from "./pibridge-align.ts";
+import { lastEntryId, withAlignInjection, withSubagentIdentity } from "./pibridge-align.ts";
 
 /**
  * Named subagent dispatch over the generic pi-bridge protocol.
@@ -38,6 +38,8 @@ export function pibridgeSessionDir(parentSessionFile: string | undefined): strin
 
 export function piArgsFromLaunch(launch: ChildSessionLaunch, source: { forkParent?: string; resumeFile?: string }): string[] {
 	const args: string[] = [];
+	// Escape hatch for callers that need raw pi flags (tests, special extensions).
+	args.push(...(((launch as { piArgs?: string[] }).piArgs ?? []).flatMap((arg) => arg.split(" "))));
 	if (source.forkParent) args.push("--fork", source.forkParent);
 	else if (source.resumeFile) args.push("--session", source.resumeFile);
 	if (launch.noSkills) args.push("--no-skills");
@@ -59,7 +61,7 @@ export async function dispatchPibridgeAgent(input: PibridgeDispatchInput, depend
 	const bound = table.agents[agentName];
 	const live = bound ? findPibridgeEntry({ sessionId: bound.sessionId, sessionFile: bound.sessionFile }) : undefined;
 	if (bound && live) {
-		const session = await connectPibridgeSession({ socketPath: live.socketPath, runtime: launch.runtime });
+		const session = withSubagentIdentity(await connectPibridgeSession({ socketPath: live.socketPath, runtime: launch.runtime }), agentName);
 		const wrapped = input.parentSessionFile && bound.alignPoint ? withAlignInjection(session, { parentSessionFile: input.parentSessionFile, binding: bound, agentName, ownReports: input.ownReportEntryIds, fallbackNotice: input.fallbackNotice }) : session;
 		return { session: wrapped, action: "reuse", binding: bound };
 	}
@@ -69,7 +71,7 @@ export async function dispatchPibridgeAgent(input: PibridgeDispatchInput, depend
 	const source = revived && bound!.sessionFile ? { resumeFile: bound!.sessionFile } : { forkParent: input.parentSessionFile };
 	const launched = await launchChild({ cwd: launch.cwd, agentName, revived, piArgs: piArgsFromLaunch(launch, source) });
 	const entry = await launched.registered;
-	const session = await connectPibridgeSession({ socketPath: entry.socketPath, runtime: launch.runtime });
+	const session = withSubagentIdentity(await connectPibridgeSession({ socketPath: entry.socketPath, runtime: launch.runtime }), agentName);
 	const binding: AgentBinding = {
 		sessionFile: entry.sessionFile ?? source.resumeFile ?? source.forkParent ?? "",
 		sessionId: entry.sessionId ?? String(entry.pid),
