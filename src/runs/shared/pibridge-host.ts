@@ -10,7 +10,10 @@ import * as path from "node:path";
  * extension and self-registers in `~/.cache/pi-bridge/registry.json` (pid,
  * socket path, session identity). This module only places the process in a
  * visible pane and then discovers it through the registry — it injects nothing
- * into the child's environment and owns no protocol semantics.
+ * visible pane and then discovers it through the registry — it owns no protocol
+ * semantics. The only env it sets is PI_SUBAGENT_CHILD=1, so the ambient
+ * pi-subagents copy in the child stays inert (the child is a leaf worker; its
+ * identity is conveyed by the parent-side boundary prompt instead).
  *
  * Transport chain (agreed ordering):
  *   1. herdr pane  — the running herdr daemon opens a visible TUI tab
@@ -123,8 +126,12 @@ export function buildPibridgeLaunchSpec(input: { kind: PibridgeTransportKind; cw
 	// token must be shell-quoted: flags like --session would otherwise be eaten by herdr's
 	// own parser, and tokens with spaces would split. tmux/headless pass argv directly.
 	const piArgs = input.piArgs ?? [];
-	const herdrPi = ["pi", ...piArgs].map(shellQuote);
-	const pi = ["pi", ...piArgs];
+	// `env PI_SUBAGENT_CHILD=1` marks the child as a leaf worker: its ambient pi-subagents
+	// copy stays inert (delegation is forbidden there), matching the runtime state of
+	// traditional non-fanout children.
+	const envPrefix = ["env", "PI_SUBAGENT_CHILD=1"];
+	const herdrPi = [...envPrefix, "pi", ...piArgs].map(shellQuote);
+	const pi = ["env", "PI_SUBAGENT_CHILD=1", "pi", ...piArgs];
 	if (input.kind === "herdr-pane" || input.kind === "herdr-cli") {
 		return {
 			kind: input.kind,
