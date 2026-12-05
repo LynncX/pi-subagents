@@ -60,7 +60,7 @@ const LAUNCH_GUIDE = `Launch: subagent({agent, task, ...})
 - task: goal, constraints, changes, done-when; the child inherits this conversation (fork default), so don't repeat context it has
 - cwd: working directory (default: yours)
 - context: "fork" (default) or "fresh" (self-contained task)
-- machine: via subagents.defaultMachine ("pibridge")
+- machine: defaults to "pibridge"
 - model: "provider/id", optional thinking suffix :low|medium|high|xhigh
 - output: file for the child's report, or false
 - label: 2-4 words for run lists

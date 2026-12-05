@@ -297,6 +297,7 @@ export function resolveMachinePlacement(input: ResolveHerdrMachinePlacementInput
 	return resolveHerdrMachinePlacement(input);
 }
 /** Default child machine for native Pi agents: `subagents.defaultMachine` in user settings or `PI_SUBAGENT_DEFAULT_MACHINE`, e.g. "pibridge" (a reusable Pi pane over a socket; a named agent keeps its session and aligned context across launches). External-CLI profiles, managed worktrees, and agents that explicitly set `machine: false` keep the in-process default. */
+/** Default child machine for native Pi agents: `PI_SUBAGENT_DEFAULT_MACHINE` env or `subagents.defaultMachine` in user settings, falling back to "pibridge" (a reusable Pi pane over a socket; a named agent keeps its session and aligned context across launches). External-CLI profiles, managed worktrees, and agents that explicitly set `machine: false` keep the in-process default. */
 export function defaultPiChildMachine(agent: { machine?: string | boolean; runner?: { type?: string } }, worktree?: boolean, env: NodeJS.ProcessEnv = process.env): string | undefined {
 	if (worktree === true || agent.machine === false) return undefined;
 	const runnerType = agent.runner?.type;
@@ -306,10 +307,11 @@ export function defaultPiChildMachine(agent: { machine?: string | boolean; runne
 	try {
 		const settings = readJsonObject(path.join(getAgentDir(), "settings.json"));
 		const value = (settings.subagents as Record<string, unknown> | undefined)?.defaultMachine;
-		return typeof value === "string" && value.trim() ? value.trim() : undefined;
+		if (typeof value === "string" && value.trim()) return value.trim();
 	} catch {
-		return undefined;
+		// fall through to the built-in default
 	}
+	return "pibridge";
 }
 
 /** A placed Pi keeps its transcript on the pane's machine, so it can't start from a local one. */
