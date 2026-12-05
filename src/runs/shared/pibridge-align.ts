@@ -1,7 +1,7 @@
 import * as fs from "node:fs";
 import { CHILD_SUBAGENT_BOUNDARY_INSTRUCTIONS } from "./subagent-prompt-runtime.ts";
 import type { PiBridgeSession } from "./pibridge-session.ts";
-import type { PibridgeInjectMessage } from "./pibridge-protocol.ts";
+import type { PibridgeInjectMessage } from "./pibridge-session.ts";
 import type { AgentBinding } from "./pibridge-agents.ts";
 
 /**

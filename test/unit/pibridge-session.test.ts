@@ -4,7 +4,7 @@ import * as net from "node:net";
 import * as os from "node:os";
 import * as path from "node:path";
 import { describe, it } from "node:test";
-import { PibridgeFrameDecoder, encodePibridgeRequest, newPibridgeRequestId } from "../../src/runs/shared/pibridge-protocol.ts";
+import { BridgeClient } from "pi-bridge/client";
 import { connectPibridgeSession } from "../../src/runs/shared/pibridge-session.ts";
 
 /** Minimal fake pi-bridge server on a unix socket: hello, request/response, settled fan-out. */
@@ -49,31 +49,20 @@ function startFakeBridge(socketPath: string) {
 	};
 }
 
-describe("pibridge-protocol", () => {
-	it("decodes frames across chunk boundaries and flags junk", () => {
-		const decoder = new PibridgeFrameDecoder();
-		const good = JSON.stringify({ v: 2, type: "hello", seq: 0 });
-		const frames = [...decoder.push(Buffer.from(good.slice(0, 5))), ...decoder.push(Buffer.from(`${good.slice(5)}\nnot json\n`))];
-		assert.equal(frames[0]!.type, "hello");
-		assert.equal(frames[1]!.type, "parse_error");
-	});
-
-	it("encodes requests with the protocol version", () => {
-		assert.deepEqual(JSON.parse(encodePibridgeRequest({ id: "u1", type: "prompt", message: "hi" })), { v: 2, id: "u1", type: "prompt", message: "hi" });
-		assert.match(newPibridgeRequestId("run"), /^run_/);
-	});
-});
-
 describe("pibridge-session", () => {
-	it("handshakes, resolves prompt on settled, collects messages, and detaches on dispose", async () => {
+	it("handshakes through the bridge client, resolves prompt on settled, collects messages, and detaches on dispose", async () => {
 		const dir = fs.mkdtempSync(path.join(os.tmpdir(), "pb-sess-"));
 		const socketPath = path.join(dir, "bridge.sock");
 		const fake = startFakeBridge(socketPath);
+		// Registry the client resolves against (transport policy stays in pi-bridge).
+		const registryPath = path.join(dir, "registry.json");
+		fs.writeFileSync(registryPath, JSON.stringify([{ pid: process.pid, socketPath, protocol: 2, capabilities: [], sessionId: "sess-1", sessionFile: "/s.jsonl", cwd: dir, startedAt: new Date().toISOString() }]));
 		try {
 			await fake.ready;
-			const session = await connectPibridgeSession({ socketPath, runtime: { agent: "worker" } as never });
+			const client = new BridgeClient(registryPath);
+			const session = await connectPibridgeSession({ client, target: { sessionId: "sess-1" }, runtime: { agent: "worker" } as never });
 			assert.equal(session.sessionId, "sess-1");
-			assert.equal(session.modelId, "prov/model");
+			assert.equal(session.sessionFile, "/s.jsonl");
 			const events: string[] = [];
 			session.subscribe((event) => events.push(event.type));
 			const prompt = session.prompt("hi");

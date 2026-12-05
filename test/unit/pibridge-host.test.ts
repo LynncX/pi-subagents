@@ -13,17 +13,18 @@ describe("pibridge-host", () => {
 		assert.equal(await selectPibridgeTransport({ herdrCli: async () => false, tmux: async () => false }), "headless");
 	});
 
-	it("builds panes without env injection: the child self-registers in the registry", () => {
+	it("builds panes with PI_SUBAGENT_CHILD=1 so the child's ambient subagents copy stays inert", () => {
 		const herdr = buildPibridgeLaunchSpec({ kind: "herdr-pane", cwd: "/tmp", agentName: "worker", revived: true, piArgs: ["--fork", "/p.jsonl"] });
 		assert.equal(herdr.title, "worker [revived]");
 		assert.equal(herdr.steps[0]!.paneIdFromJson, true);
 		// herdr steps are shell-quoted so herdr's own parser never eats pi flags.
-		assert.deepEqual(herdr.steps[1]!.args, ["pane", "run", "{paneId}", "pi", "'--fork'", "/p.jsonl"]);
+		assert.deepEqual(herdr.steps[1]!.args, ["pane", "run", "{paneId}", "env", "PI_SUBAGENT_CHILD=1", "pi", "'--fork'", "/p.jsonl"]);
 		const tmux = buildPibridgeLaunchSpec({ kind: "tmux", cwd: "/tmp", agentName: "worker" });
 		assert.equal(tmux.steps[0]!.args.includes("-c"), true);
+		assert.deepEqual(tmux.steps[0]!.args.slice(tmux.steps[0]!.args.indexOf("--") + 1), ["env", "PI_SUBAGENT_CHILD=1", "pi"]);
 		const headless = buildPibridgeLaunchSpec({ kind: "headless", cwd: "/tmp", agentName: "worker" });
-		assert.equal(headless.command, "pi");
-		assert.deepEqual(headless.args, ["--mode", "rpc"]);
+		assert.equal(headless.command, "env");
+		assert.deepEqual(headless.args, ["PI_SUBAGENT_CHILD=1", "pi", "--mode", "rpc"]);
 	});
 
 	it("parses the herdr pane id from a tab-create reply", () => {

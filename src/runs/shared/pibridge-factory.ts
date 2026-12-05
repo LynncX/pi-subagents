@@ -1,6 +1,14 @@
 import { dirname } from "node:path";
 import type { ChildSession, ChildSessionLaunch, ChildSessionFactory } from "./child-session.ts";
 import { connectPibridgeSession, PiBridgeSession } from "./pibridge-session.ts";
+import { BridgeClient } from "pi-bridge/client";
+
+let sharedClient: BridgeClient | undefined;
+/** Process-wide pi-bridge mediator; all pibridge transports go through it. */
+export function sharedBridgeClient(): BridgeClient {
+	sharedClient ??= new BridgeClient(process.env.PI_BRIDGE_REGISTRY);
+	return sharedClient;
+}
 import { findPibridgeEntry, launchPibridgeChild } from "./pibridge-host.ts";
 import { loadAgentBindings, upsertAgentBinding, type AgentBinding } from "./pibridge-agents.ts";
 import { lastEntryId, withAlignInjection, withSubagentIdentity } from "./pibridge-align.ts";
@@ -50,9 +58,11 @@ export function piArgsFromLaunch(launch: ChildSessionLaunch, source: { forkParen
 	return args;
 }
 
-export async function dispatchPibridgeAgent(input: PibridgeDispatchInput, dependencies: { launchChild?: typeof launchPibridgeChild } = {}): Promise<PibridgeDispatchResult> {
+export async function dispatchPibridgeAgent(input: PibridgeDispatchInput, dependencies: { launchChild?: typeof launchPibridgeChild; bridge?: BridgeClient } = {}): Promise<PibridgeDispatchResult> {
 	const launch = input.launch;
 	const agentName = launch.runtime.agent ?? `pi-${launch.runtime.runId ?? "child"}`;
+	// The in-process pi-bridge mediator (transport owner). One instance per process.
+	const bridge = dependencies.bridge ?? sharedBridgeClient();
 	const sessionDir = pibridgeSessionDir(input.parentSessionFile);
 	const table = loadAgentBindings(sessionDir);
 	const launchChild = dependencies.launchChild ?? launchPibridgeChild;
@@ -61,7 +71,7 @@ export async function dispatchPibridgeAgent(input: PibridgeDispatchInput, depend
 	const bound = table.agents[agentName];
 	const live = bound ? findPibridgeEntry({ sessionId: bound.sessionId, sessionFile: bound.sessionFile }) : undefined;
 	if (bound && live) {
-		const session = withSubagentIdentity(await connectPibridgeSession({ socketPath: live.socketPath, runtime: launch.runtime }), agentName);
+		const session = withSubagentIdentity(await connectPibridgeSession({ client: bridge, target: { socketPath: live.socketPath }, runtime: launch.runtime }), agentName);
 		const wrapped = input.parentSessionFile && bound.alignPoint ? withAlignInjection(session, { parentSessionFile: input.parentSessionFile, binding: bound, agentName, ownReports: input.ownReportEntryIds, fallbackNotice: input.fallbackNotice }) : session;
 		return { session: wrapped, action: "reuse", binding: bound };
 	}
@@ -71,7 +81,7 @@ export async function dispatchPibridgeAgent(input: PibridgeDispatchInput, depend
 	const source = revived && bound!.sessionFile ? { resumeFile: bound!.sessionFile } : { forkParent: input.parentSessionFile };
 	const launched = await launchChild({ cwd: launch.cwd, agentName, revived, piArgs: piArgsFromLaunch(launch, source) });
 	const entry = await launched.registered;
-	const session = withSubagentIdentity(await connectPibridgeSession({ socketPath: entry.socketPath, runtime: launch.runtime }), agentName);
+	const session = withSubagentIdentity(await connectPibridgeSession({ client: bridge, target: { socketPath: entry.socketPath }, runtime: launch.runtime }), agentName);
 	const binding: AgentBinding = {
 		sessionFile: entry.sessionFile ?? source.resumeFile ?? source.forkParent ?? "",
 		sessionId: entry.sessionId ?? String(entry.pid),

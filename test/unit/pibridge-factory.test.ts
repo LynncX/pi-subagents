@@ -4,6 +4,7 @@ import * as net from "node:net";
 import * as os from "node:os";
 import * as path from "node:path";
 import { describe, it } from "node:test";
+import { BridgeClient } from "pi-bridge/client";
 import { dispatchPibridgeAgent } from "../../src/runs/shared/pibridge-factory.ts";
 import type { LaunchedPibridgeChild, PibridgeRegistryEntry } from "../../src/runs/shared/pibridge-host.ts";
 
@@ -54,7 +55,7 @@ describe("pibridge-factory dispatch", () => {
 		try {
 			const parent = path.join(dir, "parent.jsonl");
 			fs.writeFileSync(parent, `${JSON.stringify({ type: "session" })}\n${JSON.stringify({ type: "message", id: "m1", message: { role: "user", content: "task" } })}\n`);
-			const result = await dispatchPibridgeAgent({ launch: { cwd: "/tmp", runtime: { agent: "worker", runId: "r1" } } as never, parentSessionFile: parent }, { launchChild: fakeLaunchChild(entry) as never });
+			const result = await dispatchPibridgeAgent({ launch: { cwd: "/tmp", runtime: { agent: "worker", runId: "r1" } } as never, parentSessionFile: parent }, { launchChild: fakeLaunchChild(entry) as never, bridge: new BridgeClient(registryFile) });
 			assert.equal(result.action, "fork");
 			const table = JSON.parse(fs.readFileSync(path.join(dir, "pibridge-agents.json"), "utf8")) as { agents: Record<string, { sessionId?: string; alignPoint?: { entryId: string } }> };
 			assert.equal(table.agents.worker!.sessionId, "native-fork");
@@ -80,7 +81,7 @@ describe("pibridge-factory dispatch", () => {
 		fs.writeFileSync(parent, "");
 		let launched = false;
 		try {
-			const result = await dispatchPibridgeAgent({ launch: { cwd: "/tmp", runtime: { agent: "worker", runId: "r2" } } as never, parentSessionFile: parent }, { launchChild: (async () => { launched = true; throw new Error("must not launch"); }) as never });
+			const result = await dispatchPibridgeAgent({ launch: { cwd: "/tmp", runtime: { agent: "worker", runId: "r2" } } as never, parentSessionFile: parent }, { launchChild: (async () => { launched = true; throw new Error("must not launch"); }) as never, bridge: new BridgeClient(registryFile) });
 			assert.equal(result.action, "reuse");
 			assert.equal(launched, false);
 			assert.equal(result.session.sessionId, "live-1");
@@ -112,7 +113,7 @@ describe("pibridge-factory dispatch", () => {
 			}) as never;
 			const parent = path.join(dir, "parent.jsonl");
 			fs.writeFileSync(parent, `${JSON.stringify({ type: "session" })}\n`);
-			const result = await dispatchPibridgeAgent({ launch: { cwd: "/tmp", runtime: { agent: "worker", runId: "r3" } } as never, parentSessionFile: parent }, { launchChild });
+			const result = await dispatchPibridgeAgent({ launch: { cwd: "/tmp", runtime: { agent: "worker", runId: "r3" } } as never, parentSessionFile: parent }, { launchChild, bridge: new BridgeClient(registryFile) });
 			assert.equal(result.action, "revive");
 			assert.deepEqual(capturedArgs.slice(0, 2), ["--session", "/bound.jsonl"]);
 			// A revive keeps its stored align point.
